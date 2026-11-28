@@ -30,6 +30,17 @@ let disposeNative;
 let workerPreloadRegistered = false;
 let transition = Promise.resolve();
 let changing = false;
+let syncingPanelTabs = false;
+
+function syncPanelTabs(update) {
+  const previous = syncingPanelTabs;
+  syncingPanelTabs = true;
+  try {
+    update();
+  } finally {
+    syncingPanelTabs = previous;
+  }
+}
 
 function protects(browserSession) {
   return browserSession === protectedSession;
@@ -112,6 +123,7 @@ function ensureRuntime() {
         return [window.webContents, window];
       },
       selectTab: (contents, window) => {
+        if (syncingPanelTabs) return;
         const activate = panels.get(contents);
         if (activate) activate();
         else {
@@ -131,7 +143,9 @@ function ensureRuntime() {
       protectExtensionContents(window.webContents);
     });
     for (const contents of panels.keys()) {
-      runtime.addTab(contents, contents.getOwnerBrowserWindow());
+      syncPanelTabs(() =>
+        runtime.addTab(contents, contents.getOwnerBrowserWindow()),
+      );
     }
   }
   return runtime;
@@ -391,12 +405,13 @@ function protectExtensionContents(
 function registerPanel(contents, window, activate) {
   panels.set(contents, activate);
   contents.once("destroyed", () => panels.delete(contents));
-  if (runtime) runtime.addTab(contents, window);
+  if (runtime) syncPanelTabs(() => runtime.addTab(contents, window));
   contents.on("focus", () => selectPanel(contents));
 }
 
 function selectPanel(contents) {
-  if (runtime && panels.has(contents)) runtime.selectTab(contents);
+  if (runtime && panels.has(contents))
+    syncPanelTabs(() => runtime.selectTab(contents));
 }
 
 async function configure() {
