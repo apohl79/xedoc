@@ -12,6 +12,7 @@ const {
   BridgeProxy, connectPinned, identityFailure, timeoutError, bareHostname, verifyPairedHost,
 } = require("./bridge-proxy");
 const { validatedHostURL, canonicalOrigin } = require("./urls");
+const { localAccess, LocalDevicePairing } = require("./local-host");
 
 const HOST_LIMIT = 128;
 const proxies = new Map();
@@ -65,9 +66,6 @@ function parseInvitation(text) {
       || !invitation.serverCA || !invitation.serverCertificate || typeof invitation.token !== "string"
       || ![null, "direct", "bridge"].includes(invitation.route)) {
     throw new Error("Invalid host invitation.");
-  }
-  if (invitation.route !== "bridge") {
-    throw new Error("Create a new bridge invitation. Directly reachable hosts only need sign-in.");
   }
   const url = validatedHostURL(invitation.origin);
   const tokenLength = Array.from(invitation.token).length;
@@ -250,6 +248,35 @@ async function pair(invitation, name) {
     return hosts.length >= HOST_LIMIT && !hosts.some((host) => host.url === url.href);
   };
   if (full()) throw new Error("Paired host limit reached.");
+  const local = localAccess();
+  if (!local) throw new Error("Start this computer’s Xedoc host before pairing for remote agent access.");
+  const localPairing = new LocalDevicePairing();
+  if (!await localPairing.request(local.url, "device/pairing", null)) {
+    throw new Error("Could not access this computer’s Xedoc host.");
+  }
+  const enrollAgents = async (record) => {
+    const client = await identity(record);
+    const privateKey = crypto.createPrivateKey(client.key).export({ type: "pkcs8", format: "der" });
+    await localPairing.send(local.url, "device/agent-host", {
+      trust: {
+        origin: invitation.origin,
+        serverCA: invitation.serverCA.toString("base64"),
+        serverCertificate: invitation.serverCertificate.toString("base64"),
+      },
+      certificate: record.certificate.toString("base64"),
+      privateKey: privateKey.toString("base64"),
+    });
+  };
+  const previous = stored(url.href);
+  if (previous && previous.serverCertificate.equals(invitation.serverCertificate)) {
+    const response = await request({ ...previous, ...(await identity(previous)) }, {
+      target: "api/host-info", limit: 4096, idle: 3_000, total: 4_000,
+    }).catch(() => null);
+    if (response?.status === 200) {
+      await enrollAgents(previous);
+      return url.href;
+    }
+  }
   const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const publicData = rawPublicKey(publicKey);
   const encodedKey = publicData.toString("base64");
@@ -300,6 +327,7 @@ async function pair(invitation, name) {
   };
   if (full()) throw new Error("Paired host limit reached.");
   writeStore([...readStore().filter((item) => item?.origin !== entry.origin), entry]);
+  await enrollAgents(stored(url.href));
   return url.href;
 }
 

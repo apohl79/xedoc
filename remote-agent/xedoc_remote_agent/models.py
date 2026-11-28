@@ -18,13 +18,6 @@ MAX_SNIPPET_LENGTH = 2048
 MAX_CURSOR_LENGTH = 512
 
 
-class Role(str, Enum):
-    """The relationship role configured for a broker host."""
-
-    COORDINATOR = "coordinator"
-    MANAGED = "managed"
-
-
 @dataclass(frozen=True)
 class BrokerLimits:
     """Explicit finite limits accepted from host-only configuration."""
@@ -145,23 +138,19 @@ class StaticPeerConfig:
 
 @dataclass(frozen=True)
 class BrokerConfig:
-    """Validated role, workspace allowlist, and finite limits."""
+    """Validated workspace allowlist and finite limits."""
 
-    role: Role
     workspaces: tuple[Workspace, ...]
     limits: BrokerLimits
     peer_listener: PeerListenerConfig | None = None
     static_peers: tuple[StaticPeerConfig, ...] = ()
-    managed_coordinator_certificate_paths: tuple[Path, ...] = ()
 
     def __post_init__(self) -> None:
         self.limits.validate()
         ids = [workspace.workspace_id for workspace in self.workspaces]
         if len(ids) != len(set(ids)):
             raise BrokerError.invalid_request()
-        if len(self.static_peers) > 128 or len(
-            self.managed_coordinator_certificate_paths
-        ) > 128:
+        if len(self.static_peers) > 128:
             raise BrokerError.invalid_request()
     @property
     def workspace_map(self) -> dict[str, Workspace]:
@@ -171,24 +160,14 @@ class BrokerConfig:
     def from_mapping(
         cls, value: Mapping[str, Any], workspaces: tuple[Workspace, ...]
     ) -> "BrokerConfig":
-        role_value = value.get("role")
-        if not isinstance(role_value, str):
-            raise BrokerError.invalid_request()
-        try:
-            role = Role(role_value)
-        except ValueError as error:
-            raise BrokerError.invalid_request() from error
         limits = BrokerLimits.from_mapping(value.get("limits", {}))
         peer_listener = _peer_listener(value)
         static_peers = _static_peers(value)
-        managed_paths = _managed_coordinator_certificate_paths(value)
         return cls(
-            role=role,
             workspaces=workspaces,
             limits=limits,
             peer_listener=peer_listener,
             static_peers=static_peers,
-            managed_coordinator_certificate_paths=managed_paths,
         )
 
 
@@ -430,17 +409,3 @@ def _static_peers(value: Mapping[str, Any]) -> tuple[StaticPeerConfig, ...]:
             raise BrokerError.invalid_request()
         peers.append(StaticPeerConfig(item.get("endpoint"), Path(certificate_path)))
     return tuple(peers)
-
-
-def _managed_coordinator_certificate_paths(
-    value: Mapping[str, Any],
-) -> tuple[Path, ...]:
-    raw = value.get(
-        "managed_coordinator_certificate_paths",
-        value.get("managedCoordinatorCertificatePaths", []),
-    )
-    if not isinstance(raw, list) or len(raw) > 128:
-        raise BrokerError.invalid_request()
-    if not all(isinstance(path, str) for path in raw):
-        raise BrokerError.invalid_request()
-    return tuple(Path(path) for path in raw)

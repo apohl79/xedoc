@@ -730,11 +730,9 @@ class RemoteAgentDaemon:
                 config = getattr(controller, "config", None)
                 limits = getattr(controller, "limits", None)
                 workspaces = getattr(controller, "workspaces", None)
-                role = getattr(getattr(config, "role", None), "value", None)
                 workspace_count = len(getattr(workspaces, "workspaces", ()))
                 config_ok = (
-                    role in {"coordinator", "managed"}
-                    and workspace_count > 0
+                    config is not None and workspace_count > 0
                     and limits is not None
                 )
                 checks["controller"] = {
@@ -744,7 +742,6 @@ class RemoteAgentDaemon:
                 checks["config"] = {
                     "ok": config_ok,
                     "status": "valid" if config_ok else "invalid",
-                    "role": role if role in {"coordinator", "managed"} else "unknown",
                     "workspaceCount": min(max(workspace_count, 0), 1024),
                 }
             except BrokerError as error:

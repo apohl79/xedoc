@@ -35,10 +35,10 @@ def main():
         sys.path.insert(0, str(payload))
 
         from xedoc_remote_agent import peer_discovery as discovery
-        from xedoc_remote_agent.models import BrokerConfig, BrokerLimits, Role
+        from xedoc_remote_agent.models import BrokerConfig, BrokerLimits
         from xedoc_remote_agent.peer import PeerService
         from xedoc_remote_agent.peer_protocol import PeerEndpoint
-        from xedoc_remote_agent.peer_state import Grant, PeerState
+        from xedoc_remote_agent.peer_state import PeerState
         from xedoc_remote_agent.peer_transport import PeerServer
 
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reservation:
@@ -52,18 +52,18 @@ def main():
         limits = BrokerLimits(8, 65536, 65536, 30, 15, 7)
         catalog = SimpleNamespace(workspace_list=lambda: [{"workspaceId": "workspace"}])
 
-        def host(name, role):
+        def host(name):
             state = PeerState(root / name, audit_retention_days=7)
             return PeerService(
                 identity=state.ensure_identity(),
                 state=state,
-                config=BrokerConfig(role, (), limits),
+                config=BrokerConfig((), limits),
                 catalog=catalog,
             )
 
-        coordinator = host("coordinator", Role.COORDINATOR)
-        managed = host("managed", Role.MANAGED)
-        rogue = host("rogue", Role.MANAGED)
+        coordinator = host("coordinator")
+        managed = host("managed")
+        rogue = host("rogue")
 
         def serve(service):
             server = PeerServer(
@@ -87,17 +87,11 @@ def main():
         ):
             source.state.accept_pair(
                 peer_host_id=destination.host_id,
-                peer_role=destination.config.role,
                 certificate=destination.identity.certificate,
                 endpoint=endpoint,
                 require_pending=False,
             )
-        managed.state.replace_grants(
-            peer_host_id=coordinator.host_id,
-            revision=1,
-            grants=(Grant("workspaceRead", None, None, None),),
-            actor_host_id=coordinator.host_id,
-        )
+        managed.grant_set({"hostId": coordinator.host_id, "scopes": ["workspaceRead"]})
         expected = {"data": [{"workspaceId": "workspace"}]}
 
         def workspaces(service=coordinator):
@@ -109,7 +103,6 @@ def main():
         receiver = discovery.PeerDiscovery(
             host_id=coordinator.host_id,
             hostname="roaming-coordinator",
-            role=Role.COORDINATOR,
             fingerprint_value=coordinator.identity.certificate.fingerprint,
             endpoints=lambda address: (old_endpoint, old_endpoint),
             capabilities=frozenset,
@@ -123,7 +116,6 @@ def main():
                 "kind": "announce",
                 "hostId": managed.host_id,
                 "hostname": "forged-name",
-                "role": "managed",
                 "endpoint": endpoint.value,
                 "pairingEndpoint": endpoint.value,
                 "fingerprint": managed.identity.certificate.fingerprint,
@@ -190,7 +182,7 @@ def main():
                 lambda: relationship().endpoint == restarted.value, "port relocation"
             )
             assert workspaces() == expected
-            reloaded = host("coordinator", Role.COORDINATOR)
+            reloaded = host("coordinator")
             assert workspaces(reloaded) == expected
             print(
                 "PASS: changed port persists across coordinator reload; workspace/list succeeds"

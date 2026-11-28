@@ -14,7 +14,7 @@ import time
 from typing import Callable, Iterable
 
 from .errors import BrokerError, ErrorCode
-from .models import MAX_ID_LENGTH, Role
+from .models import MAX_ID_LENGTH
 from .peer_identity import (
     CertificateMaterial,
     HostIdentity,
@@ -49,6 +49,7 @@ _ENROLLMENT_CODE_TTL_SECONDS = 7 * 86_400
 _MIN_ENROLLMENT_CODE_TTL_SECONDS = 60
 _MAX_ENROLLMENT_CODES = 128
 _MAX_PENDING_PAIRINGS = 128
+_DEFAULT_GRANT_TTL_SECONDS = 365 * 86_400
 
 
 @dataclass(frozen=True)
@@ -56,7 +57,6 @@ class Relationship:
     """One local relationship, without local certificate path information."""
 
     peer_host_id: str
-    peer_role: Role
     certificate: CertificateMaterial
     endpoint: str
     status: str
@@ -68,7 +68,6 @@ class Relationship:
     def public_dict(self) -> dict[str, object]:
         return {
             "hostId": self.peer_host_id,
-            "role": self.peer_role.value,
             "fingerprint": self.certificate.fingerprint,
             "endpoint": self.endpoint,
             "status": self.status,
@@ -148,7 +147,6 @@ class ReadAdmission:
     """One revision-bound grant authorization awaiting a bounded response."""
 
     peer_host_id: str
-    peer_role: Role
     certificate_fingerprint: str
     scope: str
     grant_revision: int
@@ -232,65 +230,10 @@ class PeerState:
         materialize_identity(self.key_path, self.certificate_path, identity)
         return identity
 
-    def reconcile_role(self, role: Role) -> None:
-        """Invalidate grants when the host's configured role changes."""
-
-        if not isinstance(role, Role):
-            raise BrokerError.invalid_request()
-        with self._lock, self._transaction() as connection:
-            row = connection.execute(
-                "SELECT value FROM metadata WHERE key = 'role'"
-            ).fetchone()
-            previous = row[0] if row is not None else None
-            if previous is not None and previous != role.value:
-                relationships = tuple(
-                    _relationship_from_row(row)
-                    for row in connection.execute(
-                        """
-                        SELECT peer_host_id, peer_role, certificate_pem, fingerprint,
-                               endpoint, status, protocol_version, grant_revision,
-                               paired_at, updated_at
-                        FROM relationships WHERE status != 'revoked'
-                        """
-                    ).fetchall()
-                )
-                for relationship in relationships:
-                    _record_credential_tombstone(connection, relationship)
-                connection.execute("DELETE FROM grants")
-                connection.execute("DELETE FROM pending_pairings")
-                connection.execute("DELETE FROM managed_enrollment_codes")
-                connection.execute("DELETE FROM outbound_enrollment_codes")
-                connection.execute(
-                    """
-                    UPDATE relationships
-                    SET status = 'revoked', grant_revision = grant_revision + 1,
-                        updated_at = ?
-                    WHERE status != 'revoked'
-                    """,
-                    (_now(),),
-                )
-                self._audit(
-                    connection,
-                    actor_host_id=None,
-                    peer_host_id=None,
-                    action="role.changed",
-                    scope=None,
-                    result="ok",
-                    reason=None,
-                )
-            connection.execute(
-                """
-                INSERT INTO metadata (key, value) VALUES ('role', ?)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value
-                """,
-                (role.value,),
-            )
-            self._prune_audit(connection)
-
-    def create_managed_enrollment_code(
+    def create_pairing_code(
         self, ttl_seconds: int = _ENROLLMENT_CODE_TTL_SECONDS
     ) -> tuple[str, int]:
-        """Create one owner-provisioned, single-use managed-peer credential."""
+        """Create one owner-provisioned, single-use pairing credential."""
 
         if (
             not isinstance(ttl_seconds, int)
@@ -337,7 +280,7 @@ class PeerState:
             self._prune_audit(connection)
         return code, expires_at
 
-    def remember_managed_enrollment_code(
+    def remember_pairing_code(
         self,
         *,
         peer_host_id: str,
@@ -377,10 +320,10 @@ class PeerState:
             )
             self._prune_audit(connection)
 
-    def managed_enrollment_code(
+    def pairing_code(
         self, *, peer_host_id: str, fingerprint: str
     ) -> str | None:
-        """Return a still-valid local credential for one discovered managed peer."""
+        """Return a still-valid local credential for one discovered peer."""
 
         validate_host_id(peer_host_id)
         if not _is_fingerprint(fingerprint):
@@ -401,26 +344,23 @@ class PeerState:
         _validate_enrollment_code(row[0])
         return row[0]
 
-    def accept_managed_pair_with_enrollment(
+    def accept_pair_with_code(
         self,
         *,
         peer_host_id: str,
-        peer_role: Role,
         certificate: CertificateMaterial,
         endpoint: str,
         code: str,
     ) -> Relationship:
-        """Atomically consume one managed enrollment code and bind its peer key."""
+        """Atomically consume one pairing code and bind its peer key."""
 
-        _validate_relationship_input(peer_host_id, peer_role, certificate, endpoint)
+        _validate_relationship_input(peer_host_id, certificate, endpoint)
         with self._lock, self._transaction() as connection:
             self._prune_enrollment_codes(connection)
             existing = _select_relationship(connection, peer_host_id)
             if (
                 existing is not None
                 and existing.status == "paired"
-                and existing.peer_role is Role.COORDINATOR
-                and peer_role is Role.COORDINATOR
                 and secrets.compare_digest(
                     existing.certificate.fingerprint, certificate.fingerprint
                 )
@@ -445,7 +385,6 @@ class PeerState:
             relationship = self._accept_pair(
                 connection,
                 peer_host_id=peer_host_id,
-                peer_role=peer_role,
                 certificate=certificate,
                 endpoint=endpoint,
                 require_pending=False,
@@ -466,7 +405,7 @@ class PeerState:
             self._prune_audit(connection)
             return relationship
 
-    def forget_managed_enrollment_code(
+    def forget_pairing_code(
         self, *, peer_host_id: str, fingerprint: str
     ) -> None:
         """Delete a local credential after the corresponding pairing succeeds."""
@@ -537,7 +476,7 @@ class PeerState:
         """
 
         _validate_relationship_input(
-            verified.peer_host_id, verified.peer_role, verified.certificate, endpoint
+            verified.peer_host_id, verified.certificate, endpoint
         )
         if (
             not isinstance(hostname, str)
@@ -644,7 +583,6 @@ class PeerState:
         self,
         *,
         peer_host_id: str,
-        peer_role: Role,
         certificate: CertificateMaterial,
         endpoint: str,
         direction: str,
@@ -653,7 +591,7 @@ class PeerState:
     ) -> Relationship:
         """Persist a locally confirmed pairing intent with no read grants."""
 
-        _validate_relationship_input(peer_host_id, peer_role, certificate, endpoint)
+        _validate_relationship_input(peer_host_id, certificate, endpoint)
         _validate_pending_pairing_input(direction, pairing_id, expires_at)
         with self._lock, self._transaction() as connection:
             self._expire_pending_pairings(connection)
@@ -685,7 +623,6 @@ class PeerState:
                     pending is not None
                     and pending.direction == direction
                     and pending.pairing_id == pairing_id
-                    and existing.peer_role is peer_role
                     and existing.certificate.fingerprint == certificate.fingerprint
                 ):
                     return existing
@@ -694,7 +631,6 @@ class PeerState:
             relationship = self._upsert_relationship(
                 connection,
                 peer_host_id=peer_host_id,
-                peer_role=peer_role,
                 certificate=certificate,
                 endpoint=endpoint,
                 status="pending",
@@ -730,20 +666,18 @@ class PeerState:
         self,
         *,
         peer_host_id: str,
-        peer_role: Role,
         certificate: CertificateMaterial,
         endpoint: str,
         require_pending: bool,
     ) -> Relationship:
-        """Accept a remote pairing only under the caller's verified role policy."""
+        """Accept a remote pairing only after the caller verifies owner consent."""
 
-        _validate_relationship_input(peer_host_id, peer_role, certificate, endpoint)
+        _validate_relationship_input(peer_host_id, certificate, endpoint)
         with self._lock, self._transaction() as connection:
             self._expire_pending_pairings(connection)
             return self._accept_pair(
                 connection,
                 peer_host_id=peer_host_id,
-                peer_role=peer_role,
                 certificate=certificate,
                 endpoint=endpoint,
                 require_pending=require_pending,
@@ -785,14 +719,13 @@ class PeerState:
             relationship = self._upsert_relationship(
                 connection,
                 peer_host_id=existing.peer_host_id,
-                peer_role=existing.peer_role,
                 certificate=existing.certificate,
                 endpoint=existing.endpoint,
                 status="paired",
-                grant_revision=0,
+                grant_revision=1,
                 paired_at=_now(),
             )
-            connection.execute("DELETE FROM grants WHERE peer_host_id = ?", (peer_host_id,))
+            _initialize_pairing_grants(connection, peer_host_id)
             connection.execute(
                 "DELETE FROM pending_pairings WHERE peer_host_id = ?", (peer_host_id,)
             )
@@ -942,26 +875,23 @@ class PeerState:
         self,
         *,
         peer_host_id: str,
-        peer_role: Role,
         certificate_fingerprint: str,
         scope: str,
     ) -> ReadAdmission:
         """Create a revision-bound authorization before bounded catalog work."""
 
         validate_host_id(peer_host_id)
-        if peer_role is not Role.COORDINATOR or scope not in _READ_SCOPES:
+        if scope not in _READ_SCOPES:
             raise BrokerError.unauthorized()
         with self._lock, self._transaction() as connection:
             relationship, grants = _active_grants(
                 connection,
                 peer_host_id=peer_host_id,
-                peer_role=peer_role,
                 certificate_fingerprint=certificate_fingerprint,
                 scope=scope,
             )
             return ReadAdmission(
                 peer_host_id=peer_host_id,
-                peer_role=peer_role,
                 certificate_fingerprint=certificate_fingerprint,
                 scope=scope,
                 grant_revision=relationship.grant_revision,
@@ -972,26 +902,23 @@ class PeerState:
         self,
         *,
         peer_host_id: str,
-        peer_role: Role,
         certificate_fingerprint: str,
         scope: str,
     ) -> ReadAdmission:
         """Create a revision-bound authorization before peer session control."""
 
         validate_host_id(peer_host_id)
-        if peer_role is not Role.COORDINATOR or scope not in _WRITE_SCOPES:
+        if scope not in _WRITE_SCOPES:
             raise BrokerError.unauthorized()
         with self._lock, self._transaction() as connection:
             relationship, grants = _active_grants(
                 connection,
                 peer_host_id=peer_host_id,
-                peer_role=peer_role,
                 certificate_fingerprint=certificate_fingerprint,
                 scope=scope,
             )
             return ReadAdmission(
                 peer_host_id=peer_host_id,
-                peer_role=peer_role,
                 certificate_fingerprint=certificate_fingerprint,
                 scope=scope,
                 grant_revision=relationship.grant_revision,
@@ -1028,7 +955,6 @@ class PeerState:
             relationship, grants = _active_grants(
                 connection,
                 peer_host_id=admission.peer_host_id,
-                peer_role=admission.peer_role,
                 certificate_fingerprint=admission.certificate_fingerprint,
                 scope=admission.scope,
             )
@@ -1058,7 +984,6 @@ class PeerState:
             relationship, grants = _active_grants(
                 connection,
                 peer_host_id=admission.peer_host_id,
-                peer_role=admission.peer_role,
                 certificate_fingerprint=admission.certificate_fingerprint,
                 scope=admission.scope,
             )
@@ -1072,7 +997,6 @@ class PeerState:
         self,
         *,
         peer_host_id: str,
-        peer_role: Role,
         certificate_fingerprint: str,
         scope: str,
     ) -> GrantPolicy:
@@ -1080,7 +1004,6 @@ class PeerState:
 
         return self.admit_read(
             peer_host_id=peer_host_id,
-            peer_role=peer_role,
             certificate_fingerprint=certificate_fingerprint,
             scope=scope,
         ).policy
@@ -1199,7 +1122,6 @@ class PeerState:
             updated = self._upsert_relationship(
                 connection,
                 peer_host_id=relationship.peer_host_id,
-                peer_role=relationship.peer_role,
                 certificate=relationship.certificate,
                 endpoint=relationship.endpoint,
                 status=status,
@@ -1536,7 +1458,6 @@ class PeerState:
         connection: sqlite3.Connection,
         *,
         peer_host_id: str,
-        peer_role: Role,
         certificate: CertificateMaterial,
         endpoint: str,
         status: str,
@@ -1546,6 +1467,7 @@ class PeerState:
         if status not in _RELATIONSHIP_STATES:
             raise BrokerError.invalid_request()
         updated_at = _now()
+        # Keep the legacy NOT NULL column inert so existing trust and grants survive.
         connection.execute(
             """
             INSERT INTO relationships (
@@ -1553,7 +1475,6 @@ class PeerState:
                 status, protocol_version, grant_revision, paired_at, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(peer_host_id) DO UPDATE SET
-                peer_role = excluded.peer_role,
                 certificate_pem = excluded.certificate_pem,
                 fingerprint = excluded.fingerprint,
                 endpoint = excluded.endpoint,
@@ -1565,7 +1486,7 @@ class PeerState:
             """,
             (
                 peer_host_id,
-                peer_role.value,
+                "peer",
                 certificate.pem,
                 certificate.fingerprint,
                 endpoint,
@@ -1578,7 +1499,6 @@ class PeerState:
         )
         return Relationship(
             peer_host_id=peer_host_id,
-            peer_role=peer_role,
             certificate=certificate,
             endpoint=endpoint,
             status=status,
@@ -1593,7 +1513,6 @@ class PeerState:
         connection: sqlite3.Connection,
         *,
         peer_host_id: str,
-        peer_role: Role,
         certificate: CertificateMaterial,
         endpoint: str,
         require_pending: bool,
@@ -1604,7 +1523,6 @@ class PeerState:
             if (
                 existing is None
                 or existing.status != "pending"
-                or existing.peer_role is not peer_role
                 or existing.certificate.fingerprint != certificate.fingerprint
             ):
                 raise BrokerError.conflict()
@@ -1613,17 +1531,18 @@ class PeerState:
             and existing.certificate.fingerprint != certificate.fingerprint
         ):
             raise BrokerError.conflict()
+        if existing is not None and existing.status == "paired":
+            return existing
         relationship = self._upsert_relationship(
             connection,
             peer_host_id=peer_host_id,
-            peer_role=peer_role,
             certificate=certificate,
             endpoint=endpoint,
             status="paired",
-            grant_revision=0,
+            grant_revision=1,
             paired_at=_now(),
         )
-        connection.execute("DELETE FROM grants WHERE peer_host_id = ?", (peer_host_id,))
+        _initialize_pairing_grants(connection, peer_host_id)
         connection.execute(
             "DELETE FROM pending_pairings WHERE peer_host_id = ?", (peer_host_id,)
         )
@@ -1882,7 +1801,6 @@ def _validate_legacy_relationship_row(row: tuple[object, ...]) -> None:
         raise BrokerError.internal()
     validate_host_id(peer_host_id)
     try:
-        Role(peer_role)
         endpoint_bytes = len(endpoint.encode("utf-8"))
     except (UnicodeError, ValueError) as error:
         raise BrokerError.internal() from error
@@ -1975,10 +1893,6 @@ def _relationship_from_row(row: tuple[object, ...]) -> Relationship:
         raise BrokerError.internal()
     validate_host_id(peer_host_id)
     try:
-        role = Role(peer_role)
-    except ValueError as error:
-        raise BrokerError.internal() from error
-    try:
         material = certificate_material(certificate_pem)
     except BrokerError as error:
         raise BrokerError.internal() from error
@@ -1990,7 +1904,6 @@ def _relationship_from_row(row: tuple[object, ...]) -> Relationship:
         raise BrokerError.internal()
     return Relationship(
         peer_host_id=peer_host_id,
-        peer_role=role,
         certificate=material,
         endpoint=endpoint,
         status=status,
@@ -2051,12 +1964,11 @@ def _pending_pairing_from_row(row: tuple[object, ...]) -> PendingPairing:
 
 def _validate_relationship_input(
     peer_host_id: str,
-    peer_role: Role,
     certificate: CertificateMaterial,
     endpoint: str,
 ) -> None:
     validate_host_id(peer_host_id)
-    if not isinstance(peer_role, Role) or not isinstance(certificate, CertificateMaterial):
+    if not isinstance(certificate, CertificateMaterial):
         raise BrokerError.invalid_request()
     certificate = _validated_certificate(certificate)
     if certificate.host_id != peer_host_id:
@@ -2238,21 +2150,46 @@ def _record_credential_tombstone(
     )
 
 
+def _initialize_pairing_grants(
+    connection: sqlite3.Connection, peer_host_id: str
+) -> None:
+    """Initialize both peers' access only at a new owner-approved pairing."""
+
+    now = _now()
+    connection.execute("DELETE FROM grants WHERE peer_host_id = ?", (peer_host_id,))
+    connection.executemany(
+        """
+        INSERT INTO grants (
+            peer_host_id, revision, scope, selector_key,
+            workspace_id, thread_id, expires_at, created_at
+        ) VALUES (?, 1, ?, ?, NULL, NULL, ?, ?)
+        """,
+        [
+            (
+                peer_host_id,
+                scope,
+                _selector_key(None, None),
+                now + _DEFAULT_GRANT_TTL_SECONDS,
+                now,
+            )
+            for scope in sorted(_GRANT_SCOPES)
+        ],
+    )
+
+
 def _active_grants(
     connection: sqlite3.Connection,
     *,
     peer_host_id: str,
-    peer_role: Role,
     certificate_fingerprint: str,
     scope: str,
 ) -> tuple[Relationship, tuple[Grant, ...]]:
-    if peer_role is not Role.COORDINATOR or scope not in _GRANT_SCOPES:
+    if scope not in _GRANT_SCOPES:
         raise BrokerError.unauthorized()
     relationship = _select_relationship(connection, peer_host_id)
     if (
         relationship is None
         or relationship.status != "paired"
-        or relationship.peer_role is not Role.COORDINATOR
         or not secrets.compare_digest(
             relationship.certificate.fingerprint, certificate_fingerprint
         )

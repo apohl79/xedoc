@@ -1,6 +1,7 @@
 """Authenticated host workspace inventory, separate from session relays."""
 
 import argparse
+import base64
 from dataclasses import replace
 import getpass
 from http.cookies import SimpleCookie
@@ -424,7 +425,8 @@ class HostHandler(BaseHTTPRequestHandler):
                     self.server.auth.account(token)
             pairing = self.server.device_pairing
             enrollment = self.command == "POST" and self.path == "/api/device/enroll"
-            if pairing is not None and not enrollment:
+            agent_request = self.command == "POST" and path == "/api/agent"
+            if pairing is not None and not enrollment and not agent_request:
                 certificate = (
                     self.connection.getpeercert(binary_form=True)
                     if isinstance(self.connection, ssl.SSLSocket) else None
@@ -451,7 +453,7 @@ class HostHandler(BaseHTTPRequestHandler):
                 elif path == "/api/session/voice/transcribe":
                     limit = 1_500_000
                 else:
-                    limit = 64 * 1024
+                    limit = 4 * 1024 * 1024 if agent_request else 64 * 1024
                 if (
                     not 0 < size <= limit
                     or self.headers.get_content_type() != "application/json"
@@ -471,6 +473,31 @@ class HostHandler(BaseHTTPRequestHandler):
                 return
             if enrollment and pairing is not None:
                 self.reply(200, pairing.enroll(body, self.server.origin))
+                return
+            if self.command == "POST" and path in {"/api/agent", "/api/agent/pair"}:
+                from .ipc import LocalIpcClient
+
+                client = LocalIpcClient(
+                    xedoc_home=self.server.workspaces.home,
+                    max_message_bytes=4 * 1024 * 1024,
+                    max_result_bytes=4 * 1024 * 1024,
+                    timeout_seconds=120,
+                )
+                if path == "/api/agent/pair":
+                    certificate = (
+                        self.connection.getpeercert(binary_form=True)
+                        if isinstance(self.connection, ssl.SSLSocket) else None
+                    )
+                    if pairing is None or not pairing.allowed(certificate):
+                        raise PermissionError("Paired device certificate required")
+                    method = "device/peer/pair"
+                    params = {
+                        "offer": body,
+                        "certificate": base64.b64encode(certificate).decode(),
+                    }
+                else:
+                    method, params = "device/peer/request", body
+                self.reply(200, client.call(method, params, timeout_seconds=3_605))
                 return
             if self.command == "GET" and path in (
                 "/",
@@ -1074,6 +1101,19 @@ class HostHandler(BaseHTTPRequestHandler):
                     return
             if not admin:
                 self.reply(403, {"error": "Administrator access required"})
+                return
+            if self.command == "POST" and path == "/api/device/agent-host":
+                if local_token is None:
+                    raise PermissionError("Use this computer's local desktop connection")
+                from .ipc import LocalIpcClient
+
+                client = LocalIpcClient(
+                    xedoc_home=service.home,
+                    max_message_bytes=64 * 1024,
+                    max_result_bytes=64 * 1024,
+                    timeout_seconds=60,
+                )
+                self.reply(200, client.call("host/pair-device", body))
                 return
             pairing_server = getattr(self.server, "pairing_server", self.server)
             bridge = pairing_server.bridge_access.server

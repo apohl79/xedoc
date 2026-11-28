@@ -139,6 +139,12 @@ class LocalIpcServer:
         self.max_request_bytes = _frame_limit(max_message_bytes)
         self.max_response_bytes = _frame_limit(max_result_bytes)
         home = _xedoc_home(xedoc_home)
+        self._gui_peers = None
+        if peer_service is not None:
+            from .gui_peer_transport import GuiPeerTransport
+
+            self._gui_peers = GuiPeerTransport(home, peer_service)
+            peer_service._client.gui_transport = self._gui_peers
         self.directory = home / "remote-agent"
         self.socket_path = self.directory / SOCKET_NAME
         self.port_path = self.directory / PORT_NAME
@@ -471,8 +477,25 @@ class LocalIpcServer:
             result = self._peer().discover(params)
         elif method == "host/pair":
             _require_absent_lease(extension_lease)
-            _exact_fields(params, {"hostId", "role", "fingerprint"}, {"hostId", "role"})
+            _exact_fields(params, {"hostId", "fingerprint"}, {"hostId"})
             result = self._peer().pair(params)
+        elif method in {"host/pair-device", "device/peer/pair", "device/peer/request"}:
+            _require_absent_lease(extension_lease)
+            if self._gui_peers is None:
+                raise BrokerError.unavailable()
+            if method == "host/pair-device":
+                result = self._gui_peers.register(dict(params))
+            elif method == "device/peer/pair":
+                _exact_fields(params, {"offer", "certificate"}, {"offer", "certificate"})
+                import base64
+
+                try:
+                    certificate = base64.b64decode(params["certificate"], validate=True)
+                except (TypeError, ValueError) as error:
+                    raise BrokerError.invalid_request() from error
+                result = self._gui_peers.accept_device(params["offer"], certificate)
+            else:
+                result = self._gui_peers.receive(dict(params))
         elif method == "enrollment/create":
             _require_absent_lease(extension_lease)
             _exact_fields(params, {"ttlSeconds"})

@@ -5,7 +5,7 @@
   "tools": [
     {
       "name": "remote_hosts_list",
-      "description": "List paired hosts from the broker's cache, with hostId, hostname, reachable and lastSeenAt. Optionally filter by a substring of the hostname, host ID, role or status. Use this, not remote_hosts_discover, to find a host to work on.",
+      "description": "List paired hosts from the broker's cache, with hostId, hostname, reachable and lastSeenAt. Optionally filter by a substring of the hostname, host ID or status. Use this, not remote_hosts_discover, to find a host to work on.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -36,7 +36,7 @@
     },
     {
       "name": "remote_host_pair",
-      "description": "Pair a discovered host using the local broker. Managed hosts must first be enrolled locally with xedoc-session remote-agent-enroll; coordinator hosts require approval on the target.",
+      "description": "Pair a discovered host using the local broker. Pairing requires approval on the target or a one-time enrollment code remembered locally with xedoc-session remote-agent-enroll.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -44,13 +44,6 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128
-          },
-          "role": {
-            "type": "string",
-            "enum": [
-              "coordinator",
-              "managed"
-            ]
           },
           "fingerprint": {
             "type": "string",
@@ -60,15 +53,14 @@
           }
         },
         "required": [
-          "hostId",
-          "role"
+          "hostId"
         ],
         "additionalProperties": false
       }
     },
     {
       "name": "remote_pairing_requests",
-      "description": "List incoming coordinator pairing requests awaiting local approval.",
+      "description": "List incoming host pairing requests awaiting local approval.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -78,7 +70,7 @@
     },
     {
       "name": "remote_pairing_approve",
-      "description": "Approve an incoming coordinator pairing request.",
+      "description": "Approve an incoming host pairing request.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -96,7 +88,7 @@
     },
     {
       "name": "remote_pairing_reject",
-      "description": "Reject an incoming coordinator pairing request.",
+      "description": "Reject an incoming host pairing request.",
       "inputSchema": {
         "type": "object",
         "properties": {

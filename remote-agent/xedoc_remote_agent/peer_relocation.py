@@ -20,7 +20,6 @@ class PeerRelocation:
             relationship is None
             or relationship.status not in {"paired", "suspended"}
             or record.ttl_seconds == 0
-            or record.role is not relationship.peer_role
             or not secrets.compare_digest(
                 record.fingerprint, relationship.certificate.fingerprint
             )
@@ -38,7 +37,6 @@ class PeerRelocation:
             record = self._hints.pop(relationship.peer_host_id, None)
         if (
             record is None
-            or record.role is not relationship.peer_role
             or not secrets.compare_digest(
                 record.fingerprint, relationship.certificate.fingerprint
             )
@@ -47,13 +45,14 @@ class PeerRelocation:
         return PeerTarget(
             endpoint=record.endpoint,
             certificate=relationship.certificate,
-            role=relationship.peer_role,
         )
 
     def targets(self, relationship: Relationship) -> tuple[PeerTarget, ...]:
         """Prefer fresh discovery, then the saved route and a verified DNS name."""
 
         endpoint = PeerEndpoint.parse(relationship.endpoint)
+        if endpoint.scheme != "tls":
+            return (PeerTarget(endpoint=endpoint, certificate=relationship.certificate),)
         endpoints = [endpoint]
         hostname = self._state.verified_hostname(relationship.peer_host_id)
         if hostname is not None:
@@ -65,7 +64,6 @@ class PeerRelocation:
             PeerTarget(
                 endpoint=destination,
                 certificate=relationship.certificate,
-                role=relationship.peer_role,
             )
             for destination in dict.fromkeys(endpoints)
         )

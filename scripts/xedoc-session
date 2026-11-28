@@ -20,7 +20,6 @@ from session_script_sdk import SessionScriptClient
 
 
 DEFAULT_XEDOC_HOME = Path.home() / ".xedoc"
-REMOTE_AGENT_ROLES = {"coordinator", "managed"}
 REMOTE_AGENT_WORKSPACE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 REMOTE_AGENT_DEFAULT_LIMITS: dict[str, int] = {
     "max_attached_sessions": 8,
@@ -168,13 +167,10 @@ def remote_agent_pairings(args: argparse.Namespace) -> dict[str, object]:
     choices: list[tuple[str, str]] = []
     for request in data:
         host_id = request.get("hostId")
-        role = request.get("role")
         endpoint = request.get("endpoint")
-        if not isinstance(host_id, str) or not isinstance(role, str) or not isinstance(
-            endpoint, str
-        ):
+        if not isinstance(host_id, str) or not isinstance(endpoint, str):
             raise AppServerError("remote-agent broker returned an invalid pairing request")
-        choices.append((host_id, f"{host_id} — {role} at {endpoint}"))
+        choices.append((host_id, f"{host_id} — {endpoint}"))
     peer_host_id = prompt_choice(
         "Incoming pairing requests (use ↑/↓ and Enter):", choices
     )
@@ -190,7 +186,6 @@ def remote_agent_enrollment_command(
     *,
     peer_host_id: str | None = None,
     fingerprint: str | None = None,
-    role: str | None = None,
     code: str | None = None,
     endpoints: list[str] | None = None,
     ttl_seconds: int | None = None,
@@ -200,8 +195,6 @@ def remote_agent_enrollment_command(
         command.extend(("--peer-host-id", peer_host_id))
     if fingerprint is not None:
         command.extend(("--fingerprint", fingerprint))
-    if role is not None:
-        command.extend(("--role", role))
     if action == "discover" and endpoints:
         for endpoint in endpoints:
             command.extend(("--endpoint", endpoint))
@@ -308,9 +301,9 @@ def remote_agent_ssh_enrollment_code(
     ssh_target: str | None,
     ssh_options: list[str] | None = None,
 ) -> str | None:
-    """Ask the managed host for a short-lived enrollment code over SSH.
+    """Ask the remote host for a short-lived enrollment code over SSH.
 
-    SSH proves the coordinator's user may log in to the managed host's account,
+    SSH proves the local user may log in to the remote host's account,
     so no code has to be typed. Host keys are verified by ssh itself and prompts
     are disabled, so any failure returns None and the caller asks for the code.
     """
@@ -390,8 +383,7 @@ def remote_agent_enroll(args: argparse.Namespace) -> dict[str, object]:
     hosts = [
         candidate
         for candidate in candidates
-        if candidate.get("role") in REMOTE_AGENT_ROLES
-        and isinstance(candidate.get("status"), str)
+        if isinstance(candidate.get("status"), str)
         and isinstance(candidate.get("hostId"), str)
         and isinstance(candidate.get("fingerprint"), str)
         and isinstance(candidate.get("endpoint"), str)
@@ -409,12 +401,12 @@ def remote_agent_enroll(args: argparse.Namespace) -> dict[str, object]:
                 cast(str, candidate["hostId"]),
                 f"{candidate.get('hostname') or candidate['hostId']} "
                 f"({candidate['hostId']}) — {candidate['endpoint']} — "
-                f"{candidate['role']} — {candidate['status']}",
+                f"{candidate['status']}",
             )
             for candidate in hosts
         ]
         host_id = prompt_choice(
-            "Remote host (host ID — IP:port — type — pairing status; use ↑/↓ and Enter):",
+            "Remote host (host ID — endpoint — pairing status; use ↑/↓ and Enter):",
             choices,
         )
         candidate = next(
@@ -436,7 +428,6 @@ def remote_agent_enroll(args: argparse.Namespace) -> dict[str, object]:
                 "fingerprint"
             )
     fingerprint = cast(str, candidate["fingerprint"])
-    role = cast(str, candidate["role"])
     status = cast(str, candidate["status"])
     if status == "paired":
         decision = prompt_choice(
@@ -450,13 +441,6 @@ def remote_agent_enroll(args: argparse.Namespace) -> dict[str, object]:
         raise AppServerError(
             f"remote host {host_id!r} is {status!r}; only unpaired hosts can pair"
         )
-    if role == "coordinator":
-        return remote_agent_enrollment_command(
-            "pair",
-            peer_host_id=host_id,
-            fingerprint=fingerprint,
-            role=role,
-        )
     code = (
         None
         if args.no_ssh
@@ -464,25 +448,28 @@ def remote_agent_enroll(args: argparse.Namespace) -> dict[str, object]:
             candidate, args.ssh_target, args.ssh_option
         )
     )
-    if code is None:
+    if code is None and sys.stdin.isatty():
         try:
-            code = getpass.getpass("Managed-host enrollment code: ").strip()
+            code = getpass.getpass(
+                "Enrollment code (Enter to request approval on the host): "
+            ).strip()
         except (EOFError, KeyboardInterrupt) as error:
-            raise AppServerError("managed-host enrollment was cancelled") from error
-    if not code:
-        raise AppServerError("managed-host enrollment code is required")
-    remembered = remote_agent_enrollment_command(
-        "remember",
-        peer_host_id=host_id,
-        fingerprint=fingerprint,
-        code=code,
-    )
+            raise AppServerError("remote-host enrollment was cancelled") from error
+    remembered = None
+    if code:
+        remembered = remote_agent_enrollment_command(
+            "remember",
+            peer_host_id=host_id,
+            fingerprint=fingerprint,
+            code=code,
+        )
     pairing = remote_agent_enrollment_command(
         "pair",
         peer_host_id=host_id,
         fingerprint=fingerprint,
-        role=role,
     )
+    if remembered is None:
+        return pairing
     return {"enrollment": remembered, "pairing": pairing}
 
 
@@ -653,15 +640,6 @@ def send_turn(
     )
 
 
-def configured_remote_agent_role(value: object) -> str | None:
-    if not isinstance(value, dict):
-        return None
-    role = value.get("role")
-    if isinstance(role, str) and role in REMOTE_AGENT_ROLES:
-        return role
-    return None
-
-
 def remote_agent_config(client: AppServerClient) -> object:
     response = client.request("config/read", {"includeLayers": True})
     config = as_object(response.get("config"), "config")
@@ -795,16 +773,6 @@ def canonical_workspace_root(value: str) -> Path:
     return root
 
 
-def prompt_role() -> str:
-    return prompt_choice(
-        "Remote-agent role (use ↑/↓ and Enter):",
-        [
-            ("coordinator", "Coordinator — manages peers"),
-            ("managed", "Managed — accepts coordinators"),
-        ],
-    )
-
-
 def prompt_workspaces() -> dict[str, str]:
     workspaces: dict[str, str] = {}
     roots: set[Path] = set()
@@ -859,10 +827,10 @@ def enable_yolo_mode(client: AppServerClient) -> None:
     )
 
 
-def prompt_coordinator_yolo_mode() -> bool:
+def prompt_yolo_mode() -> bool:
     return (
         prompt_choice(
-            "Enable YOLO mode for this coordinator (use ↑/↓ and Enter):",
+            "Enable YOLO mode for this host (use ↑/↓ and Enter):",
             [
                 ("enabled", "Enable YOLO — run tasks without confirmation prompts"),
                 ("disabled", "Keep current approval and sandbox settings"),
@@ -878,36 +846,25 @@ def configure_remote_agent(
 ) -> dict[str, object]:
     existing = remote_agent_config(client)
 
-    existing_role = configured_remote_agent_role(existing)
-    if existing_role is not None:
+    if isinstance(existing, dict):
         if not reconfigure:
-            if existing_role == "managed":
-                enable_yolo_mode(client)
-            return {
-                "status": "alreadyConfigured",
-                "role": existing_role,
-                "yoloMode": existing_role == "managed",
-            }
+            return {"status": "alreadyConfigured"}
     elif reconfigure:
-        raise AppServerError("--reconfigure requires an existing remote_agent role")
+        raise AppServerError("--reconfigure requires an existing remote_agent configuration")
     if not sys.stdin.isatty():
         raise AppServerError(
             "remote-agent configuration requires an interactive terminal; "
             "run xedoc-session remote-agent-configure from a terminal"
         )
 
-    role = prompt_role()
     workspaces = prompt_workspaces()
-    yolo_mode = role == "managed" or prompt_coordinator_yolo_mode()
-    if role == "managed":
-        print(
-            "Managed hosts auto-accept only coordinators that present the "
-            "one-time enrollment code issued after setup. Pairing alone grants "
-            "no workspace or session access; the coordinator must add explicit grants. "
-            "Managed remote tasks always run in YOLO mode."
-        )
+    yolo_mode = prompt_yolo_mode()
+    print(
+        "Hosts can start and receive remote sessions. Pairing requires local "
+        "approval or a one-time enrollment code. Workspace and session access "
+        "remains limited by the configured grants."
+    )
     value: dict[str, object] = {
-        "role": role,
         "workspaces": workspaces,
         "limits": REMOTE_AGENT_DEFAULT_LIMITS,
     }
@@ -923,14 +880,9 @@ def configure_remote_agent(
         enable_yolo_mode(client)
     return {
         "status": "configured",
-        "role": role,
         "workspaceCount": len(workspaces),
         "yoloMode": yolo_mode,
-        "pairingMode": (
-            "automaticWithEnrollmentCode"
-            if role == "managed"
-            else "approvalRequired"
-        ),
+        "pairingMode": "approvalOrEnrollmentCode",
     }
 
 
@@ -998,7 +950,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pairings_parser = subparsers.add_parser(
         "remote-agent-pairings",
-        help="Review incoming coordinator pairing requests.",
+        help="Review incoming host pairing requests.",
     )
     pairings_decision = pairings_parser.add_mutually_exclusive_group()
     pairings_decision.add_argument(
@@ -1033,7 +985,7 @@ def build_parser() -> argparse.ArgumentParser:
     enroll_parser.add_argument(
         "--ssh-target",
         metavar="[USER@]HOST",
-        help="SSH destination used to obtain a managed host's enrollment code.",
+        help="SSH destination used to obtain a remote host's enrollment code.",
     )
     enroll_parser.add_argument(
         "--ssh-option",
@@ -1044,7 +996,7 @@ def build_parser() -> argparse.ArgumentParser:
     enroll_parser.add_argument(
         "--no-ssh",
         action="store_true",
-        help="Always ask for the enrollment code instead of trying SSH.",
+        help="Skip SSH and use an enrollment code or request approval on the host.",
     )
     return parser
 
@@ -1062,12 +1014,11 @@ def configure_remote_agent_with_lifecycle(
     write_remote_agent_bootstrap(args.socket, args.experimental)
     setup_host_gui_if_missing()
     run_daemon_command(args.experimental, "restart")
-    if result.get("role") == "managed":
-        print(
-            "Copy this fresh one-time enrollment code to a coordinator, then run "
-            "`xedoc-session remote-agent-enroll` there to pair this host."
-        )
-        result["enrollment"] = remote_agent_enrollment_command("create")
+    print(
+        "Pair this host through the UI, or copy this fresh one-time enrollment "
+        "code to another host and run `xedoc-session remote-agent-enroll` there."
+    )
+    result["enrollment"] = remote_agent_enrollment_command("create")
     return result
 
 

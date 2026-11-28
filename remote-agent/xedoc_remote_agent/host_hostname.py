@@ -1,4 +1,4 @@
-"""Stable system hostname for host GUI identity."""
+"""Qualified system hostname for host discovery."""
 
 import socket
 import subprocess
@@ -6,6 +6,15 @@ import sys
 
 
 def host_hostname() -> str:
+    hostname = socket.gethostname().rstrip(".")
+    if "." in hostname:
+        return hostname
+    try:
+        qualified_hostname = socket.getfqdn(hostname).rstrip(".")
+        if "." in qualified_hostname:
+            return qualified_hostname
+    except OSError:
+        pass
     if sys.platform == "darwin":
         try:
             result = subprocess.run(
@@ -15,9 +24,10 @@ def host_hostname() -> str:
                 text=True,
                 timeout=2,
             )
-            hostname = result.stdout.strip()
-            if hostname:
-                return hostname
+            local_hostname = result.stdout.strip().rstrip(".")
+            if local_hostname:
+                return f"{local_hostname}.local"
         except (OSError, subprocess.SubprocessError, UnicodeError):
             pass
-    return socket.gethostname().split(".", 1)[0]
+        return f"{hostname}.local"
+    return hostname

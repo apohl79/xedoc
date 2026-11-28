@@ -2728,14 +2728,6 @@
         "limits": {
           "$ref": "#/definitions/RemoteAgentLimitsToml"
         },
-        "managed_coordinator_certificate_paths": {
-          "default": [],
-          "items": {
-            "$ref": "#/definitions/AbsolutePathBuf"
-          },
-          "maxItems": 128,
-          "type": "array"
-        },
         "peer_listener": {
           "allOf": [
             {
@@ -2743,9 +2735,6 @@
             }
           ],
           "default": null
-        },
-        "role": {
-          "$ref": "#/definitions/RemoteAgentRole"
         },
         "static_peers": {
           "default": [],
@@ -2771,7 +2760,6 @@
       },
       "required": [
         "limits",
-        "role",
         "workspaces"
       ],
       "type": "object"
@@ -2863,14 +2851,6 @@
         "endpoint"
       ],
       "type": "object"
-    },
-    "RemoteAgentRole": {
-      "description": "The host role used by the remote-agent broker.",
-      "enum": [
-        "coordinator",
-        "managed"
-      ],
-      "type": "string"
     },
     "RemoteAgentStaticPeerToml": {
       "additionalProperties": false,

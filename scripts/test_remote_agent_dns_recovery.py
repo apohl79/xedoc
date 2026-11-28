@@ -26,9 +26,9 @@ def main():
 
         from xedoc_remote_agent import peer
         from xedoc_remote_agent.errors import BrokerError
-        from xedoc_remote_agent.models import BrokerConfig, BrokerLimits, Role
+        from xedoc_remote_agent.models import BrokerConfig, BrokerLimits
         from xedoc_remote_agent.peer_protocol import PeerEndpoint, PeerTarget
-        from xedoc_remote_agent.peer_state import Grant, PeerState
+        from xedoc_remote_agent.peer_state import PeerState
         from xedoc_remote_agent.peer_transport import PeerServer
 
         limits = BrokerLimits(8, 65536, 65536, 30, 15, 7)
@@ -48,12 +48,12 @@ def main():
                 results.extend(original_getaddrinfo(address, port, *args, **kwargs))
             return results
 
-        def host(name, role):
+        def host(name):
             state = PeerState(root / name, audit_retention_days=7)
             return peer.PeerService(
                 identity=state.ensure_identity(),
                 state=state,
-                config=BrokerConfig(role, (), limits),
+                config=BrokerConfig((), limits),
                 catalog=catalog,
             )
 
@@ -71,9 +71,9 @@ def main():
                 service._server = server
             return server
 
-        coordinator = host("coordinator", Role.COORDINATOR)
-        managed = host("managed", Role.MANAGED)
-        rogue = host("rogue", Role.MANAGED)
+        coordinator = host("coordinator")
+        managed = host("managed")
+        rogue = host("rogue")
         try:
             peer._hostname = lambda: hostname
             socket.getaddrinfo = resolve
@@ -85,16 +85,12 @@ def main():
             ):
                 source.state.accept_pair(
                     peer_host_id=destination.host_id,
-                    peer_role=destination.config.role,
                     certificate=destination.identity.certificate,
                     endpoint=endpoint,
                     require_pending=False,
                 )
-            managed.state.replace_grants(
-                peer_host_id=coordinator.host_id,
-                revision=1,
-                grants=(Grant("workspaceRead", None, None, None),),
-                actor_host_id=coordinator.host_id,
+            managed.grant_set(
+                {"hostId": coordinator.host_id, "scopes": ["workspaceRead"]}
             )
 
             def workspaces(service):
@@ -115,7 +111,7 @@ def main():
             coordinator._refresh_hosts()
             before = relationship(coordinator)
             grants_before = managed.state.current_grants(coordinator.host_id)
-            reloaded = host("coordinator", Role.COORDINATOR)
+            reloaded = host("coordinator")
             assert reloaded.hosts_list({})["data"][0]["hostname"] == hostname
             assert reloaded.resolve_host(hostname) == managed.host_id
             assert reloaded._discovery is None
@@ -131,7 +127,7 @@ def main():
             assert workspaces(reloaded) == expected
             unchanged_trust(before, relationship(reloaded))
             assert managed.state.current_grants(coordinator.host_id) == grants_before
-            reloaded = host("coordinator", Role.COORDINATOR)
+            reloaded = host("coordinator")
             assert workspaces(reloaded) == expected
             assert relationship(reloaded).certificate == managed.identity.certificate
             print(
@@ -164,7 +160,6 @@ def main():
             target_peer = PeerTarget(
                 PeerEndpoint(hostname, old_endpoint.port),
                 managed.identity.certificate,
-                Role.MANAGED,
             )
             assert (
                 coordinator._client.operation(
@@ -220,7 +215,7 @@ def main():
                 managed.handle_peer_request = handle_request
             print("PASS: post-request failure never replays on another DNS address")
 
-            bootstrap_host = host("bootstrap-target", Role.COORDINATOR)
+            bootstrap_host = host("bootstrap-target")
             pairing = serve(bootstrap_host, "127.0.0.1", bootstrap=True)
             pairing_port = PeerEndpoint.parse(pairing.endpoint).port
             serve(rogue, "::1", pairing_port, bootstrap=True)
@@ -228,11 +223,9 @@ def main():
                 PeerEndpoint(hostname, pairing_port),
                 host_id=bootstrap_host.host_id,
                 fingerprint=bootstrap_host.identity.certificate.fingerprint,
-                role=Role.COORDINATOR,
                 payload={
                     "action": "pair",
                     "targetHostId": bootstrap_host.host_id,
-                    "targetRole": "coordinator",
                     "sourceEndpoint": "tls://127.0.0.1:1",
                     "pairingId": "pair_dns_acceptance_123456789",
                     "expiresAt": int(time.time()) + 60,

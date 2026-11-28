@@ -140,7 +140,6 @@ pub use project_root_markers::project_root_markers_from_config;
 pub use remote_agent::RemoteAgentConfigToml;
 pub use remote_agent::RemoteAgentLimitsToml;
 pub use remote_agent::RemoteAgentPeerListenerToml;
-pub use remote_agent::RemoteAgentRole;
 pub use remote_agent::RemoteAgentStaticPeerToml;
 pub use requirements_exec_policy::RequirementsExecPolicy;
 pub use requirements_exec_policy::RequirementsExecPolicyDecisionToml;

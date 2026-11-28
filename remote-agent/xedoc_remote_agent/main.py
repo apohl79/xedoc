@@ -166,7 +166,6 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--initialize-empty-config-if-fresh", action="store_true")
     parser.add_argument("--peer-host-id")
     parser.add_argument("--fingerprint")
-    parser.add_argument("--role", choices=("coordinator", "managed"))
     parser.add_argument("--discovery-timeout", type=int, default=3)
     parser.add_argument("--ttl-seconds", type=int)
     parser.add_argument(
@@ -249,7 +248,6 @@ def _enrollment(args: argparse.Namespace) -> dict[str, object]:
         "host/pair",
         {
             "hostId": peer_host_id,
-            "role": args.role or "managed",
             "fingerprint": fingerprint,
         },
     )
@@ -339,7 +337,6 @@ def _initialize_empty_config_if_fresh(xedoc_home: Path, timeout: float) -> None:
             {
                 "keyPath": "remote_agent",
                 "value": {
-                    "role": "coordinator",
                     "workspaces": {},
                     "limits": {
                         "max_attached_sessions": 8,

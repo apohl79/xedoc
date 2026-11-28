@@ -431,7 +431,6 @@ class MessageService:
         )
         admission = self._state.admit_write(
             peer_host_id=stored.source.host_id,
-            peer_role=relationship.peer_role,
             certificate_fingerprint=relationship.certificate.fingerprint,
             scope=scope,
         )

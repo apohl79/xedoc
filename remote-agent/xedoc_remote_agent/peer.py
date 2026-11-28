@@ -24,7 +24,8 @@ from .message_contract import (
     validate_peer_message,
 )
 from .messages import MessageService
-from .models import BrokerConfig, Role, StaticPeerConfig
+from .models import BrokerConfig, StaticPeerConfig
+from .host_hostname import host_hostname
 from .host_presence import PresenceTracker
 from .peer_discovery import DiscoveryCandidate, PeerDiscovery
 from .peer_identity import (
@@ -42,7 +43,6 @@ from .peer_protocol import (
     PeerTarget,
     exact_fields as _exact_fields,
     fingerprint as _fingerprint,
-    grants_from_payload as _grants_from_payload,
     identifier as _identifier,
     optional_identifier as _optional_identifier,
     parse_request as _parse_request,
@@ -77,7 +77,6 @@ from .work_admission import WorkAdmissionGate
 StaticPeer = PeerTarget
 _MAX_PENDING_REVIEWS = 64
 _PENDING_REVIEW_TTL_SECONDS = 3_600
-_DEFAULT_GRANT_TTL_SECONDS = 365 * 86_400
 _PAIRING_TTL_SECONDS = 300
 _SESSION_START_TIMEOUT_SECONDS = 30.0
 _HOST_REFRESH_INTERVAL_SECONDS = 30.0
@@ -93,7 +92,6 @@ class DiscoveredPeer:
 
     host_id: str
     hostname: str | None
-    role: Role
     endpoint: str
     fingerprint: str
     protocol_major: int
@@ -106,7 +104,6 @@ class DiscoveredPeer:
         return {
             "hostId": self.host_id,
             "hostname": self.hostname,
-            "role": self.role.value,
             "endpoint": self.endpoint,
             "fingerprint": self.fingerprint,
             "protocolVersion": self.protocol_major,
@@ -134,7 +131,7 @@ class _PendingReview:
 
 
 class _PendingReviewRegistry:
-    """Keep bounded coordinator-local review decisions out of peer transport."""
+    """Keep bounded local-owner review decisions out of peer transport."""
 
     def __init__(self) -> None:
         self._reviews: dict[str, _PendingReview] = {}
@@ -207,17 +204,8 @@ class PeerService:
         self._message_service = message_service
         self._pending_reviews = _PendingReviewRegistry()
         self._static_peers = _static_peers(config.static_peers)
-        self._eligible_certificates = {
-            certificate.fingerprint: certificate
-            for certificate in (
-                load_certificate(path)
-                for path in config.managed_coordinator_certificate_paths
-            )
-        }
-        self.state.reconcile_role(config.role)
         self._client = PeerClient(
             identity,
-            config.role,
             state,
             max_request_bytes=config.limits.max_message_bytes,
             max_response_bytes=config.limits.max_result_bytes,
@@ -265,7 +253,6 @@ class PeerService:
         discovery = PeerDiscovery(
             host_id=self.host_id,
             hostname=_hostname(),
-            role=self.config.role,
             fingerprint_value=self.identity.certificate.fingerprint,
             endpoints=self._discovery_endpoints,
             capabilities=self._discovery_capabilities,
@@ -309,7 +296,6 @@ class PeerService:
                 StaticPeer(
                     endpoint=PeerEndpoint.parse(relationship.endpoint),
                     certificate=relationship.certificate,
-                    role=relationship.peer_role,
                 )
                 for relationship in self.state.relationships()
                 if relationship.status in {"pending", "paired", "suspended"}
@@ -317,10 +303,6 @@ class PeerService:
         ]
         certificates = [
             *(peer.certificate for peer in trusted),
-            *(
-                load_certificate(path)
-                for path in self.config.managed_coordinator_certificate_paths
-            ),
         ]
         return server_tls_context(self.state, certificates)
 
@@ -349,7 +331,7 @@ class PeerService:
             host["lastSeenAt"] = presence.last_seen_at if presence is not None else None
             if needle and not any(
                 needle in str(host.get(field, "")).casefold()
-                for field in ("hostId", "hostname", "role", "status")
+                for field in ("hostId", "hostname", "status")
             ):
                 continue
             data.append(host)
@@ -500,8 +482,7 @@ class PeerService:
                         timeout_seconds=_HOST_REFRESH_TIMEOUT_SECONDS,
                     )
                     candidate = _discovered_peer(response, destination)
-                    if relationship is None or candidate.role is relationship.peer_role:
-                        return relationship, candidate
+                    return relationship, candidate
                 except BrokerError:
                     continue
             return relationship, None
@@ -534,7 +515,6 @@ class PeerService:
 
     def pairing_approve(self, params: Mapping[str, Any]) -> dict[str, object]:
         _exact_fields(params, {"hostId"}, {"hostId"})
-        self._require_coordinator()
         peer_host_id = _identifier(params["hostId"])
         relationship = self.state.relationship(peer_host_id)
         pending = self.state.pending_pairing(peer_host_id)
@@ -551,7 +531,6 @@ class PeerService:
             {
                 "action": "accept",
                 "targetHostId": peer_host_id,
-                "targetRole": relationship.peer_role.value,
                 "pairingId": pending.pairing_id,
             },
             timeout_seconds=PEER_IO_TIMEOUT_SECONDS,
@@ -567,7 +546,6 @@ class PeerService:
 
     def pairing_reject(self, params: Mapping[str, Any]) -> dict[str, object]:
         _exact_fields(params, {"hostId"}, {"hostId"})
-        self._require_coordinator()
         peer_host_id = _identifier(params["hostId"])
         relationship = self.state.relationship(peer_host_id)
         pending = self.state.pending_pairing(peer_host_id)
@@ -586,7 +564,6 @@ class PeerService:
                 {
                     "action": "reject",
                     "targetHostId": peer_host_id,
-                    "targetRole": relationship.peer_role.value,
                     "pairingId": pending.pairing_id,
                 },
                 timeout_seconds=PEER_IO_TIMEOUT_SECONDS,
@@ -601,14 +578,12 @@ class PeerService:
 
     def request_review(self, params: Mapping[str, Any]) -> dict[str, object]:
         _exact_fields(params, {"requestId"}, {"requestId"})
-        self._require_coordinator()
         result = self._pending_reviews.review(_identifier(params["requestId"]))
         self._record_local_review("request.review", "pending")
         return result
 
     def request_approve(self, params: Mapping[str, Any]) -> dict[str, object]:
         _exact_fields(params, {"requestId", "reason"}, {"requestId"})
-        self._require_coordinator()
         _optional_review_reason(params.get("reason"))
         result = self._pending_reviews.decide(
             _identifier(params["requestId"]), "approved"
@@ -618,7 +593,6 @@ class PeerService:
 
     def request_reject(self, params: Mapping[str, Any]) -> dict[str, object]:
         _exact_fields(params, {"requestId", "reason"}, {"requestId"})
-        self._require_coordinator()
         _optional_review_reason(params.get("reason"))
         result = self._pending_reviews.decide(
             _identifier(params["requestId"]), "rejected"
@@ -681,7 +655,6 @@ class PeerService:
                 DiscoveredPeer(
                     host_id=relationship.peer_host_id,
                     hostname=None,
-                    role=relationship.peer_role,
                     endpoint=relationship.endpoint,
                     fingerprint=relationship.certificate.fingerprint,
                     protocol_major=PROTOCOL_MAJOR,
@@ -700,22 +673,15 @@ class PeerService:
         return {"data": data, "timedOut": timeout_seconds > 0}
 
     def pair(self, params: Mapping[str, Any]) -> dict[str, object]:
-        _exact_fields(params, {"hostId", "role", "fingerprint"}, {"hostId", "role"})
-        if self.config.role is not Role.COORDINATOR:
-            raise BrokerError.unauthorized()
+        _exact_fields(params, {"hostId", "fingerprint"}, {"hostId"})
         if self._server is None:
             raise BrokerError.unavailable()
         peer_host_id = _identifier(params["hostId"])
-        try:
-            peer_role = Role(params["role"])
-        except (TypeError, ValueError) as error:
-            raise BrokerError.invalid_request() from error
         fingerprint = params.get("fingerprint")
         if fingerprint is not None and not _fingerprint(fingerprint):
             raise BrokerError.invalid_request()
         candidate = self._find_candidate(
             peer_host_id,
-            peer_role,
             fingerprint=fingerprint,
         )
         pairing_id = f"pair_{secrets.token_urlsafe(18)}"
@@ -724,25 +690,22 @@ class PeerService:
         payload: dict[str, object] = {
             "action": "pair",
             "targetHostId": candidate.host_id,
-            "targetRole": candidate.role.value,
             "sourceEndpoint": source_endpoint,
             "pairingId": pairing_id,
             "expiresAt": expires_at,
         }
         if candidate.pairing_endpoint is not None:
             payload["sourceCertificate"] = self.identity.certificate.pem.decode("ascii")
-            if candidate.role is Role.MANAGED:
-                enrollment_code = self.state.managed_enrollment_code(
-                    peer_host_id=candidate.host_id,
-                    fingerprint=candidate.fingerprint,
-                )
-                if enrollment_code is not None:
-                    payload["enrollmentCode"] = enrollment_code
+            enrollment_code = self.state.pairing_code(
+                peer_host_id=candidate.host_id,
+                fingerprint=candidate.fingerprint,
+            )
+            if enrollment_code is not None:
+                payload["enrollmentCode"] = enrollment_code
             response, certificate = self._client.bootstrap_pairing(
                 candidate.pairing_endpoint,
                 host_id=candidate.host_id,
                 fingerprint=candidate.fingerprint,
-                role=candidate.role,
                 payload=payload,
                 timeout_seconds=PEER_IO_TIMEOUT_SECONDS,
             )
@@ -756,7 +719,6 @@ class PeerService:
             )
         relationship = self.state.begin_pair(
             peer_host_id=candidate.host_id,
-            peer_role=candidate.role,
             certificate=certificate,
             endpoint=candidate.endpoint,
             direction="outbound",
@@ -776,42 +738,25 @@ class PeerService:
             certificate=certificate,
             pairing_id=pairing_id,
         )
-        if candidate.role is Role.MANAGED:
-            self.state.forget_managed_enrollment_code(
-                peer_host_id=candidate.host_id,
-                fingerprint=candidate.fingerprint,
-            )
-            self.grant_set(
-                {
-                    "hostId": candidate.host_id,
-                    "scopes": [
-                        "discovery",
-                        "workspaceRead",
-                        "sessionRead",
-                        "sessionWrite",
-                        "cancellation",
-                    ],
-                    "expiresAt": int(time.time()) + _DEFAULT_GRANT_TTL_SECONDS,
-                }
-            )
-            relationship = self._paired_relationship(candidate.host_id)
+        self.state.forget_pairing_code(
+            peer_host_id=candidate.host_id,
+            fingerprint=candidate.fingerprint,
+        )
         return relationship.public_dict()
 
     def enrollment_create(self, params: Mapping[str, Any]) -> dict[str, object]:
-        """Create a one-time credential for a managed peer's next pairing.
+        """Create a one-time credential for a peer's next pairing.
 
         The result also names this host so a caller that received the code over
         an authenticated side channel (SSH) can confirm which host issued it.
         """
 
         _exact_fields(params, {"ttlSeconds"})
-        if self.config.role is not Role.MANAGED:
-            raise BrokerError.unauthorized()
         ttl_seconds = params.get("ttlSeconds")
         if ttl_seconds is None:
-            code, expires_at = self.state.create_managed_enrollment_code()
+            code, expires_at = self.state.create_pairing_code()
         else:
-            code, expires_at = self.state.create_managed_enrollment_code(ttl_seconds)
+            code, expires_at = self.state.create_pairing_code(ttl_seconds)
         return {
             "code": code,
             "expiresAt": expires_at,
@@ -820,10 +765,9 @@ class PeerService:
         }
 
     def enrollment_remember(self, params: Mapping[str, Any]) -> dict[str, object]:
-        """Store a managed peer's one-time credential only in local broker state."""
+        """Store a peer's one-time credential only in local broker state."""
 
         _exact_fields(params, {"hostId", "fingerprint", "code"}, {"hostId", "fingerprint", "code"})
-        self._require_coordinator()
         peer_host_id = _identifier(params["hostId"])
         fingerprint = params["fingerprint"]
         code = params["code"]
@@ -831,10 +775,9 @@ class PeerService:
             raise BrokerError.invalid_request()
         candidate = self._find_candidate(
             peer_host_id,
-            Role.MANAGED,
             fingerprint=fingerprint,
         )
-        self.state.remember_managed_enrollment_code(
+        self.state.remember_pairing_code(
             peer_host_id=candidate.host_id,
             fingerprint=candidate.fingerprint,
             code=code,
@@ -858,15 +801,15 @@ class PeerService:
         }
 
     def grant_set(self, params: Mapping[str, Any]) -> dict[str, object]:
+        """Set owner-authorized inbound grants locally, never on the other peer."""
+
         _exact_fields(
             params,
             {"hostId", "scopes", "workspaceId", "threadId", "expiresAt"},
             {"hostId", "scopes"},
         )
-        if self.config.role is not Role.COORDINATOR:
-            raise BrokerError.unauthorized()
         peer_host_id = _identifier(params["hostId"])
-        relationship = self._paired_relationship(peer_host_id)
+        self._paired_relationship(peer_host_id)
         scopes = params["scopes"]
         if (
             not isinstance(scopes, list)
@@ -902,18 +845,6 @@ class PeerService:
             for scope in sorted(set(scopes))
         )
         revision = self.state.next_grant_revision(peer_host_id)
-        peer = _peer_from_relationship(relationship)
-        self._client.control(
-            peer,
-            "grant",
-            {
-                "action": "replace",
-                "targetHostId": peer_host_id,
-                "revision": revision,
-                "grants": [grant.public_dict() for grant in grants],
-            },
-            timeout_seconds=PEER_IO_TIMEOUT_SECONDS,
-        )
         self.state.replace_grants(
             peer_host_id=peer_host_id,
             revision=revision,
@@ -950,8 +881,6 @@ class PeerService:
         peer_params.pop("hostId")
         if peer_host_id == self.host_id:
             raise BrokerError.conflict()
-        if self.config.role is not Role.COORDINATOR:
-            raise BrokerError.unauthorized()
         relationship = self._paired_relationship(peer_host_id)
         response = self._client.operation(
             _peer_from_relationship(relationship),
@@ -971,8 +900,6 @@ class PeerService:
             raise BrokerError.not_found()
         peer_host_id = _identifier(peer_host_id)
         peer_params = validate_session_params(method, params)
-        if self.config.role is not Role.COORDINATOR:
-            raise BrokerError.unauthorized()
         relationship = self._paired_relationship(peer_host_id)
         timeout_seconds = PEER_IO_TIMEOUT_SECONDS
         if method == "session/start":
@@ -1010,8 +937,6 @@ class PeerService:
             or submission.correlation_id is None
         ):
             raise BrokerError.invalid_request()
-        if self.config.role is not Role.COORDINATOR:
-            raise BrokerError.unauthorized()
         relationship = self._paired_relationship(submission.target.host_id)
         peer = _peer_from_relationship(relationship)
         self._negotiate_message(peer, relationship)
@@ -1073,7 +998,6 @@ class PeerService:
                     action=f"peer.{kind}",
                     response_factory=lambda: _signed_response(
                         self.identity,
-                        self.config.role,
                         request_id=request["requestId"],
                         result={"status": "ok", "data": result},
                     ),
@@ -1088,7 +1012,6 @@ class PeerService:
             )
             return _signed_response(
                 self.identity,
-                self.config.role,
                 request_id=request["requestId"],
                 result={"status": "ok", "data": result},
             )
@@ -1099,7 +1022,7 @@ class PeerService:
     def handle_bootstrap_pairing_request(
         self, frame: Mapping[str, Any]
     ) -> dict[str, Any]:
-        """Accept one pairing request from an unpaired coordinator."""
+        """Accept one pairing request from an unpaired peer."""
 
         request_id = _request_id_or_empty(
             frame.get("requestId") if isinstance(frame, Mapping) else None
@@ -1127,7 +1050,6 @@ class PeerService:
             )
             return _signed_response(
                 self.identity,
-                self.config.role,
                 request_id=request["requestId"],
                 result={"status": "ok", "data": result},
             )
@@ -1140,7 +1062,6 @@ class PeerService:
     def error_response(self, *, request_id: str, error: BrokerError) -> dict[str, Any]:
         return _signed_response(
             self.identity,
-            self.config.role,
             request_id=request_id or "req_error",
             result={
                 "status": "error",
@@ -1158,7 +1079,6 @@ class PeerService:
         params = request["params"]
         source = request["from"]
         source_host_id = source["hostId"]
-        source_role = Role(source["role"])
         if operation == "host/describe":
             _exact_fields(params, set())
             return self._describe(), None
@@ -1179,7 +1099,6 @@ class PeerService:
                 )
                 admission = self.state.admit_write(
                     peer_host_id=source_host_id,
-                    peer_role=source_role,
                     certificate_fingerprint=certificate.fingerprint,
                     scope=scope,
                 )
@@ -1206,7 +1125,6 @@ class PeerService:
                 }:
                     admission = self.state.admit_read(
                         peer_host_id=source_host_id,
-                        peer_role=source_role,
                         certificate_fingerprint=certificate.fingerprint,
                         scope="sessionRead",
                     )
@@ -1218,7 +1136,6 @@ class PeerService:
                     )
                     admission = self.state.admit_write(
                         peer_host_id=source_host_id,
-                        peer_role=source_role,
                         certificate_fingerprint=certificate.fingerprint,
                         scope=scope,
                     )
@@ -1237,7 +1154,6 @@ class PeerService:
         scope = "workspaceRead" if operation == "workspace/list" else "sessionRead"
         admission = self.state.admit_read(
             peer_host_id=source_host_id,
-            peer_role=source_role,
             certificate_fingerprint=certificate.fingerprint,
             scope=scope,
         )
@@ -1259,12 +1175,6 @@ class PeerService:
     ) -> dict[str, Any]:
         source = request["from"]
         source_host_id = source["hostId"]
-        try:
-            source_role = Role(source["role"])
-        except (TypeError, ValueError) as error:
-            raise BrokerError.invalid_request() from error
-        if source_role is not Role.COORDINATOR:
-            raise BrokerError.unauthorized()
 
         request_payload = request.get("payload")
         if not isinstance(request_payload, Mapping):
@@ -1274,54 +1184,29 @@ class PeerService:
             fields = {
                 "action",
                 "targetHostId",
-                "targetRole",
                 "sourceEndpoint",
                 "pairingId",
                 "expiresAt",
             }
             if bootstrap:
                 fields |= {"sourceCertificate"}
-                if (
-                    self.config.role is Role.MANAGED
-                    and "enrollmentCode" in request_payload
-                ):
+                if "enrollmentCode" in request_payload:
                     fields.add("enrollmentCode")
             payload = _payload(request, fields)
-            if (
-                payload["targetHostId"] != self.host_id
-                or payload["targetRole"] != self.config.role.value
-            ):
+            if payload["targetHostId"] != self.host_id:
                 raise BrokerError.invalid_request()
             pairing_id, expires_at = _pairing_metadata(payload)
             source_endpoint = PeerEndpoint.parse(payload["sourceEndpoint"]).value
-            if not bootstrap and certificate.fingerprint not in self._eligible_certificates:
-                raise BrokerError.unauthorized()
-            if self.config.role is Role.MANAGED:
-                if certificate.fingerprint in self._eligible_certificates:
-                    relationship = self.state.accept_pair(
-                        peer_host_id=source_host_id,
-                        peer_role=source_role,
-                        certificate=certificate,
-                        endpoint=source_endpoint,
-                        require_pending=False,
-                    )
-                else:
-                    enrollment_code = payload.get("enrollmentCode")
-                    if not bootstrap or not isinstance(enrollment_code, str):
-                        raise BrokerError.unauthorized()
-                    relationship = self.state.accept_managed_pair_with_enrollment(
-                        peer_host_id=source_host_id,
-                        peer_role=source_role,
-                        certificate=certificate,
-                        endpoint=source_endpoint,
-                        code=enrollment_code,
-                    )
+            if bootstrap and "enrollmentCode" in payload:
+                relationship = self.state.accept_pair_with_code(
+                    peer_host_id=source_host_id,
+                    certificate=certificate,
+                    endpoint=source_endpoint,
+                    code=payload["enrollmentCode"],
+                )
                 return {"status": "paired", "relationship": relationship.public_dict()}
-            if self.config.role is not Role.COORDINATOR:
-                raise BrokerError.unauthorized()
             relationship = self.state.begin_pair(
                 peer_host_id=source_host_id,
-                peer_role=source_role,
                 certificate=certificate,
                 endpoint=source_endpoint,
                 direction="inbound",
@@ -1334,12 +1219,9 @@ class PeerService:
             raise BrokerError.invalid_request()
         payload = _payload(
             request,
-            {"action", "targetHostId", "targetRole", "pairingId"},
+            {"action", "targetHostId", "pairingId"},
         )
-        if (
-            payload["targetHostId"] != self.host_id
-            or payload["targetRole"] != self.config.role.value
-        ):
+        if payload["targetHostId"] != self.host_id:
             raise BrokerError.invalid_request()
         pairing_id = _pairing_id(payload["pairingId"])
         if action == "accept":
@@ -1359,25 +1241,7 @@ class PeerService:
     def _handle_grant(
         self, request: Mapping[str, Any], certificate: CertificateMaterial
     ) -> dict[str, Any]:
-        payload = _payload(request, {"action", "targetHostId", "revision", "grants"})
-        if payload["action"] != "replace" or payload["targetHostId"] != self.host_id:
-            raise BrokerError.invalid_request()
-        source = request["from"]
-        source_host_id = source["hostId"]
-        if Role(source["role"]) is not Role.COORDINATOR:
-            raise BrokerError.unauthorized()
-        self._authorize_lifecycle_source(source_host_id, certificate)
-        revision = payload["revision"]
-        if not isinstance(revision, int) or isinstance(revision, bool):
-            raise BrokerError.invalid_request()
-        grants = _grants_from_payload(payload["grants"])
-        self.state.replace_grants(
-            peer_host_id=source_host_id,
-            revision=revision,
-            grants=grants,
-            actor_host_id=source_host_id,
-        )
-        return {"revision": revision}
+        raise BrokerError.unauthorized()
 
     def _handle_lifecycle(
         self, request: Mapping[str, Any], certificate: CertificateMaterial
@@ -1387,8 +1251,6 @@ class PeerService:
             raise BrokerError.invalid_request()
         source = request["from"]
         source_host_id = source["hostId"]
-        if Role(source["role"]) is not Role.COORDINATOR:
-            raise BrokerError.unauthorized()
         self._authorize_lifecycle_source(source_host_id, certificate)
         action = payload["action"]
         if action == "suspend":
@@ -1417,7 +1279,6 @@ class PeerService:
         value: dict[str, Any] = {
             "hostId": self.host_id,
             "hostname": _hostname(),
-            "role": self.config.role.value,
             "protocol": PROTOCOL,
             "protocolVersion": PROTOCOL_VERSION,
             "protocolMajor": PROTOCOL_MAJOR,
@@ -1467,14 +1328,12 @@ class PeerService:
     def _find_candidate(
         self,
         host_id: str,
-        role: Role,
         *,
         fingerprint: str | None,
     ) -> DiscoveredPeer:
         candidate = self._candidates.get(host_id)
         if (
             candidate is None
-            or candidate.role is not role
             or (fingerprint is not None and candidate.fingerprint != fingerprint)
         ):
             raise BrokerError.not_found()
@@ -1489,7 +1348,6 @@ class PeerService:
         return StaticPeer(
             endpoint=PeerEndpoint.parse(candidate.endpoint),
             certificate=self._certificate_for_candidate(candidate),
-            role=candidate.role,
         )
 
     def _paired_relationship(self, peer_host_id: str) -> Relationship:
@@ -1575,8 +1433,9 @@ class PeerService:
     def _certificate_allowed(self, certificate: CertificateMaterial) -> bool:
         if self.state.is_credential_tombstoned(certificate):
             return False
-        if certificate.fingerprint in self._eligible_certificates:
-            return True
+        transport = self._client.gui_transport
+        if transport is not None and not transport.authorized(certificate.host_id):
+            return False
         if any(
             peer.certificate.fingerprint == certificate.fingerprint
             for peer in self._static_peers
@@ -1595,7 +1454,6 @@ class PeerService:
         if (
             relationship is None
             or relationship.status not in {"paired", "suspended", "revoked"}
-            or relationship.peer_role is not Role.COORDINATOR
             or not secrets.compare_digest(
                 relationship.certificate.fingerprint, certificate.fingerprint
             )
@@ -1656,7 +1514,6 @@ class PeerService:
         candidate = _discovered_peer(response, peer)
         if (
             candidate.host_id != relationship.peer_host_id
-            or candidate.role is not relationship.peer_role
             or candidate.protocol_major != PROTOCOL_MAJOR
         ):
             raise BrokerError.unauthorized()
@@ -1680,10 +1537,6 @@ class PeerService:
             )
         except BrokerError:
             return
-
-    def _require_coordinator(self) -> None:
-        if self.config.role is not Role.COORDINATOR:
-            raise BrokerError.unauthorized()
 
     def _record_local_review(self, action: str, result: str) -> None:
         self.state.record_audit(
@@ -1796,7 +1649,6 @@ def _discovered_peer(response: Mapping[str, Any], peer: StaticPeer) -> Discovere
     required = {
         "hostId",
         "hostname",
-        "role",
         "protocol",
         "protocolVersion",
         "fingerprint",
@@ -1822,10 +1674,6 @@ def _discovered_peer(response: Mapping[str, Any], peer: StaticPeer) -> Discovere
     hostname = response["hostname"]
     if not _hostname_is_valid(hostname):
         raise BrokerError.invalid_request()
-    try:
-        role = Role(response["role"])
-    except (TypeError, ValueError) as error:
-        raise BrokerError.invalid_request() from error
     if host_id != peer.certificate.host_id:
         raise BrokerError.unauthorized()
     fingerprint = response["fingerprint"]
@@ -1856,7 +1704,6 @@ def _discovered_peer(response: Mapping[str, Any], peer: StaticPeer) -> Discovere
     return DiscoveredPeer(
         host_id=host_id,
         hostname=hostname,
-        role=role,
         endpoint=endpoint,
         fingerprint=fingerprint,
         protocol_major=protocol_major,
@@ -1870,7 +1717,6 @@ def _discovered_lan_peer(record: DiscoveryCandidate) -> DiscoveredPeer:
     return DiscoveredPeer(
         host_id=record.host_id,
         hostname=record.hostname,
-        role=record.role,
         endpoint=record.endpoint.value,
         fingerprint=record.fingerprint,
         protocol_major=record.protocol_major,
@@ -1881,7 +1727,7 @@ def _discovered_lan_peer(record: DiscoveryCandidate) -> DiscoveredPeer:
 
 
 def _hostname() -> str:
-    hostname = socket.gethostname()
+    hostname = host_hostname()
     if not _hostname_is_valid(hostname):
         raise BrokerError.unavailable()
     return hostname
@@ -1901,7 +1747,6 @@ def _candidate_status(candidate: DiscoveredPeer, state: PeerState) -> str:
     if (
         relationship is None
         or relationship.certificate.fingerprint != candidate.fingerprint
-        or relationship.peer_role is not candidate.role
     ):
         return "unpaired"
     return relationship.status
@@ -1934,7 +1779,6 @@ def _peer_from_relationship(relationship: Relationship) -> StaticPeer:
     return StaticPeer(
         endpoint=PeerEndpoint.parse(relationship.endpoint),
         certificate=relationship.certificate,
-        role=relationship.peer_role,
     )
 
 

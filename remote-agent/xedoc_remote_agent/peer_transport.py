@@ -11,7 +11,6 @@ import time
 from typing import Any, Mapping
 
 from .errors import BrokerError
-from .models import Role
 from .peer_connection import connect_peer
 from .peer_identity import CertificateMaterial, HostIdentity, certificate_from_der
 from .peer_protocol import (
@@ -216,15 +215,14 @@ class PeerClient:
     def __init__(
         self,
         identity: HostIdentity,
-        role: Role,
         state: PeerState,
         *,
         max_request_bytes: int,
         max_response_bytes: int,
     ) -> None:
         self._identity = identity
-        self._role = role
         self._state = state
+        self.gui_transport = None
         self._max_request_bytes = frame_limit(max_request_bytes)
         self._max_response_bytes = frame_limit(max_response_bytes)
 
@@ -268,7 +266,6 @@ class PeerClient:
         *,
         host_id: str,
         fingerprint: str,
-        role: Role,
         payload: Mapping[str, Any],
         timeout_seconds: float,
     ) -> tuple[Mapping[str, Any], CertificateMaterial]:
@@ -279,7 +276,6 @@ class PeerClient:
             or not isinstance(host_id, str)
             or not host_id
             or not isinstance(fingerprint, str)
-            or not isinstance(role, Role)
             or not isinstance(payload, Mapping)
         ):
             raise BrokerError.invalid_request()
@@ -287,7 +283,6 @@ class PeerClient:
         request_id = f"req_{secrets.token_urlsafe(18)}"
         request = signed_request(
             self._identity,
-            self._role,
             request_id=request_id,
             kind="pairing",
             value={"payload": dict(payload)},
@@ -312,7 +307,7 @@ class PeerClient:
         except (OSError, ssl.SSLError, TimeoutError) as error:
             raise BrokerError.unavailable() from error
         return (
-            parse_response(response, request_id, certificate, expected_role=role),
+            parse_response(response, request_id, certificate),
             certificate,
         )
 
@@ -324,16 +319,24 @@ class PeerClient:
         value: Mapping[str, Any],
         timeout_seconds: float,
     ) -> Mapping[str, Any]:
+        if peer.endpoint.scheme == "device":
+            raise BrokerError.unavailable()
         request_timeout = timeout(timeout_seconds)
         request_id = f"req_{secrets.token_urlsafe(18)}"
         request = signed_request(
             self._identity,
-            self._role,
             request_id=request_id,
             kind=kind,
             value=value,
             timeout_seconds=request_timeout,
         )
+        if peer.endpoint.scheme == "https":
+            if self.gui_transport is None:
+                raise BrokerError.unavailable()
+            response = self.gui_transport.exchange(
+                peer, request, timeout_seconds=request_timeout
+            )
+            return parse_response(response, request_id, peer.certificate)
         context = client_tls_context(self._state, peer.certificate)
         try:
             with connect_peer(
@@ -353,7 +356,6 @@ class PeerClient:
             response,
             request_id,
             peer.certificate,
-            expected_role=peer.role,
         )
 
 

@@ -45,6 +45,10 @@ Pair Device… stores the device key in the app’s user data directory
 (`paired-hosts.json`). The key is encrypted with the OS keystore (`safeStorage`)
 when available; otherwise it is stored unencrypted with mode `0600`. Paired
 hosts must use a non-loopback hostname.
+Pairing also enrolls this computer's broker for remote sessions in the host's
+configured workspaces, over the same direct or bridge route. The local broker
+uses the device identity only during enrollment, then signs requests with its
+own identity. Revoking the device also blocks its broker access.
 
 Allow notifications when asked by the desktop environment. Alerts behave as in
 the macOS app: only host/project names, only for the signed-in user, and a

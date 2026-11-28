@@ -13,7 +13,6 @@ from urllib.parse import urlsplit
 
 from .errors import BrokerError, ErrorCode
 from .message_contract import MESSAGE_OPERATION
-from .models import Role
 from .peer_identity import CertificateMaterial, HostIdentity, sign, verify
 from .peer_session_contract import SESSION_OPERATIONS
 from .peer_state import Grant, PeerState
@@ -38,6 +37,7 @@ class PeerEndpoint:
 
     host: str
     port: int
+    scheme: str = "tls"
 
     @classmethod
     def parse(cls, value: str) -> "PeerEndpoint":
@@ -51,10 +51,21 @@ class PeerEndpoint:
         try:
             parsed = urlsplit(value)
             port = parsed.port
+            if port is None and parsed.scheme == "https":
+                port = 443
         except ValueError as error:
             raise BrokerError.invalid_request() from error
         if (
-            parsed.scheme != "tls"
+            parsed.scheme == "device"
+            and parsed.hostname
+            and parsed.netloc == parsed.hostname
+            and not parsed.path
+            and not parsed.query
+            and not parsed.fragment
+        ):
+            return cls(host=identifier(parsed.hostname), port=0, scheme="device")
+        if (
+            parsed.scheme not in {"tls", "https"}
             or not parsed.hostname
             or port is None
             or not 1 <= port <= 65535
@@ -65,12 +76,16 @@ class PeerEndpoint:
             or parsed.fragment
         ):
             raise BrokerError.invalid_request()
-        return cls(host=parsed.hostname, port=port)
+        return cls(host=parsed.hostname, port=port, scheme=parsed.scheme)
 
     @property
     def value(self) -> str:
+        if self.scheme == "device":
+            return f"device://{self.host}"
         host = f"[{self.host}]" if ":" in self.host else self.host
-        return f"tls://{host}:{self.port}"
+        if self.scheme == "https" and self.port == 443:
+            return f"https://{host}"
+        return f"{self.scheme}://{host}:{self.port}"
 
 
 @dataclass(frozen=True)
@@ -79,12 +94,10 @@ class PeerTarget:
 
     endpoint: PeerEndpoint
     certificate: CertificateMaterial
-    role: Role | None = None
 
 
 def signed_request(
     identity: HostIdentity,
-    role: Role,
     *,
     request_id: str,
     kind: str,
@@ -99,7 +112,7 @@ def signed_request(
         "version": PROTOCOL_VERSION,
         "kind": kind,
         "requestId": request_id,
-        "from": {"hostId": identity.host_id, "role": role.value},
+        "from": {"hostId": identity.host_id},
         "issuedAt": now,
         "expiresAt": now + max(1, min(MAX_REQUEST_SECONDS, int(timeout_seconds) + 1)),
         "nonce": secrets.token_urlsafe(24),
@@ -111,7 +124,6 @@ def signed_request(
 
 def signed_response(
     identity: HostIdentity,
-    role: Role,
     *,
     request_id: str,
     result: Mapping[str, Any],
@@ -124,7 +136,7 @@ def signed_response(
         "version": PROTOCOL_VERSION,
         "kind": "response",
         "requestId": request_id,
-        "from": {"hostId": identity.host_id, "role": role.value},
+        "from": {"hostId": identity.host_id},
         "issuedAt": now,
         "expiresAt": now + MAX_REQUEST_SECONDS,
         "result": dict(result),
@@ -190,8 +202,6 @@ def parse_response(
     frame: Mapping[str, Any],
     request_id: str,
     certificate: CertificateMaterial,
-    *,
-    expected_role: Role | None,
 ) -> Mapping[str, Any]:
     """Verify a signed peer response and convert its stable error code."""
 
@@ -217,10 +227,7 @@ def parse_response(
     ):
         raise BrokerError.invalid_request()
     source = source_identity(frame["from"])
-    if (
-        source["hostId"] != certificate.host_id
-        or (expected_role is not None and source["role"] != expected_role.value)
-    ):
+    if source["hostId"] != certificate.host_id:
         raise BrokerError.unauthorized()
     _validate_freshness(frame["issuedAt"], frame["expiresAt"])
     unsigned = dict(frame)
@@ -384,14 +391,10 @@ def fingerprint(value: Any) -> bool:
 
 
 def source_identity(value: Any) -> dict[str, str]:
-    if not isinstance(value, Mapping) or set(value) != {"hostId", "role"}:
+    if not isinstance(value, Mapping) or set(value) != {"hostId"}:
         raise BrokerError.invalid_request()
     host_id = identifier(value["hostId"])
-    try:
-        role = Role(value["role"])
-    except (TypeError, ValueError) as error:
-        raise BrokerError.invalid_request() from error
-    return {"hostId": host_id, "role": role.value}
+    return {"hostId": host_id}
 
 
 def _validate_freshness(issued_at: Any, expires_at: Any) -> None:

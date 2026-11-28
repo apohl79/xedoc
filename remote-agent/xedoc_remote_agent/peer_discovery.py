@@ -1,6 +1,6 @@
 """Passive announcements and bounded queries for LAN remote-agent hosts.
 
-Hosts periodically announce themselves on the discovery group so coordinators
+Hosts periodically announce themselves on the discovery group so peers
 can keep a presence table without polling. Announcements and query responses
 carry no credential: pairing is authenticated by an enrollment code or an
 eligible certificate, never by something handed out during discovery.
@@ -23,7 +23,6 @@ from typing import Callable, Iterable, Mapping
 
 from .errors import BrokerError
 from .lan_interfaces import ipv4_addresses
-from .models import Role
 from .peer_protocol import PROTOCOL_MAJOR, PROTOCOL_MINOR, PeerEndpoint, fingerprint
 
 
@@ -56,7 +55,6 @@ class DiscoveryCandidate:
 
     host_id: str
     hostname: str
-    role: Role
     endpoint: PeerEndpoint
     pairing_endpoint: PeerEndpoint
     fingerprint: str
@@ -74,7 +72,6 @@ class PeerDiscovery:
         *,
         host_id: str,
         hostname: str,
-        role: Role,
         fingerprint_value: str,
         endpoints: Callable[[str], tuple[PeerEndpoint, PeerEndpoint] | None],
         capabilities: Callable[[], frozenset[str]],
@@ -84,14 +81,12 @@ class PeerDiscovery:
             not isinstance(host_id, str)
             or not host_id
             or not _hostname(hostname)
-            or not isinstance(role, Role)
         ):
             raise BrokerError.invalid_request()
         if not fingerprint(fingerprint_value):
             raise BrokerError.invalid_request()
         self._host_id = host_id
         self._hostname = hostname
-        self._role = role
         self._fingerprint = fingerprint_value
         self._endpoints = endpoints
         self._capabilities = capabilities
@@ -344,7 +339,6 @@ class PeerDiscovery:
             "kind": kind,
             "hostId": self._host_id,
             "hostname": self._hostname,
-            "role": self._role.value,
             "endpoint": endpoint.value,
             "pairingEndpoint": pairing_endpoint.value,
             "fingerprint": self._fingerprint,
@@ -479,7 +473,6 @@ def _candidate(
         "kind",
         "hostId",
         "hostname",
-        "role",
         "endpoint",
         "pairingEndpoint",
         "fingerprint",
@@ -501,7 +494,6 @@ def _candidate(
         return None
     host_id = value["hostId"]
     hostname = value["hostname"]
-    role = value["role"]
     endpoint = value["endpoint"]
     pairing_endpoint = value["pairingEndpoint"]
     protocol_major = value["protocolMajor"]
@@ -512,7 +504,6 @@ def _candidate(
         not isinstance(host_id, str)
         or not 1 <= len(host_id) <= 128
         or not _hostname(hostname)
-        or not isinstance(role, str)
         or not isinstance(endpoint, str)
         or not endpoint.isascii()
         or not isinstance(pairing_endpoint, str)
@@ -536,7 +527,6 @@ def _candidate(
     ):
         return None
     try:
-        peer_role = Role(role)
         endpoint = PeerEndpoint.parse(endpoint)
         pairing_endpoint = PeerEndpoint.parse(pairing_endpoint)
     except (BrokerError, ValueError):
@@ -544,7 +534,6 @@ def _candidate(
     return DiscoveryCandidate(
         host_id=host_id,
         hostname=hostname,
-        role=peer_role,
         endpoint=endpoint,
         pairing_endpoint=pairing_endpoint,
         fingerprint=value["fingerprint"],

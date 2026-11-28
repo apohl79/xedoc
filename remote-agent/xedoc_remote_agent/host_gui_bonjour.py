@@ -79,8 +79,12 @@ class HostGuiBonjour:
             )
             return
         port = urlsplit(self.origin).port or 443
-        name = f"{self.hostname[:48]}-{port}.{SERVICE_TYPE}"
-        server = f"{self.hostname}.local."
+        instance = self.hostname.rstrip(".").replace(".", "-")[:48]
+        name = f"{instance}-{port}.{SERVICE_TYPE}"
+        server = self.hostname.rstrip(".")
+        if "." not in server:
+            server = f"{server}.local"
+        server = f"{server}."
         warned = False
         while not self._stopping.is_set():
             try:
