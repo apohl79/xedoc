@@ -537,6 +537,10 @@ export type { ThreadUnarchivedNotification } from "./ThreadUnarchivedNotificatio
 export type { ThreadUnsubscribeParams } from "./ThreadUnsubscribeParams";
 export type { ThreadUnsubscribeResponse } from "./ThreadUnsubscribeResponse";
 export type { ThreadUnsubscribeStatus } from "./ThreadUnsubscribeStatus";
+export type { ThreadVoiceEndOfUtteranceParams } from "./ThreadVoiceEndOfUtteranceParams";
+export type { ThreadVoiceEndOfUtteranceResponse } from "./ThreadVoiceEndOfUtteranceResponse";
+export type { ThreadVoiceLiveSessionParams } from "./ThreadVoiceLiveSessionParams";
+export type { ThreadVoiceLiveSessionResponse } from "./ThreadVoiceLiveSessionResponse";
 export type { ThreadVoiceStatusParams } from "./ThreadVoiceStatusParams";
 export type { ThreadVoiceStatusResponse } from "./ThreadVoiceStatusResponse";
 export type { ThreadVoiceSynthesizeParams } from "./ThreadVoiceSynthesizeParams";

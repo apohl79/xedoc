@@ -450,7 +450,10 @@ class HostHandler(BaseHTTPRequestHandler):
                 size = int(self.headers.get("Content-Length", "0"))
                 if path == "/api/browser/result":
                     limit = 6 * 1024 * 1024
-                elif path == "/api/session/voice/transcribe":
+                elif path in (
+                    "/api/session/voice/transcribe",
+                    "/api/session/voice/endOfUtterance",
+                ):
                     limit = 1_500_000
                 else:
                     limit = 4 * 1024 * 1024 if agent_request else 64 * 1024
@@ -751,17 +754,29 @@ class HostHandler(BaseHTTPRequestHandler):
                 return
             if self.command == "POST" and path in (
                 "/api/session/voice/mode",
+                "/api/session/voice/liveSession",
                 "/api/session/voice/transcribe",
+                "/api/session/voice/endOfUtterance",
                 "/api/session/voice/synthesize",
                 "/api/session/voice/turn",
             ):
-                self.connection.settimeout(305)
+                self.connection.settimeout(
+                    45 if path == "/api/session/voice/liveSession" else 305
+                )
                 gui_token = body.get("guiToken")
                 if not isinstance(gui_token, str):
                     raise BrokerError.not_found()
                 entry = self.server.session_guis.entry(gui_token, account)
                 if path == "/api/session/voice/mode":
                     self.reply(200, service.voice_status(entry["threadId"]))
+                elif path == "/api/session/voice/liveSession":
+                    self.reply(
+                        200,
+                        service.live_voice_session(
+                            entry["threadId"],
+                            body.get("sdp"),
+                        ),
+                    )
                 elif path == "/api/session/voice/transcribe":
                     self.reply(
                         200,
@@ -769,6 +784,15 @@ class HostHandler(BaseHTTPRequestHandler):
                             entry["threadId"],
                             body.get("audioBase64"),
                             body.get("locale"),
+                        ),
+                    )
+                elif path == "/api/session/voice/endOfUtterance":
+                    self.reply(
+                        200,
+                        service.end_of_utterance_voice(
+                            entry["threadId"],
+                            body.get("audioBase64"),
+                            body.get("confidenceThreshold"),
                         ),
                     )
                 elif path == "/api/session/voice/synthesize":

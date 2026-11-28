@@ -632,19 +632,31 @@ client_request_definitions! {
     #[experimental("thread/voice/status")]
     ThreadVoiceStatus => "thread/voice/status" {
         params: v2::ThreadVoiceStatusParams,
-        serialization: thread_id(params.thread_id),
+        serialization: None,
         response: v2::ThreadVoiceStatusResponse,
+    },
+    #[experimental("thread/voice/liveSession")]
+    ThreadVoiceLiveSession => "thread/voice/liveSession" {
+        params: v2::ThreadVoiceLiveSessionParams,
+        serialization: None,
+        response: v2::ThreadVoiceLiveSessionResponse,
     },
     #[experimental("thread/voice/transcribe")]
     ThreadVoiceTranscribe => "thread/voice/transcribe" {
         params: v2::ThreadVoiceTranscribeParams,
-        serialization: thread_id(params.thread_id),
+        serialization: None,
         response: v2::ThreadVoiceTranscribeResponse,
+    },
+    #[experimental("thread/voice/endOfUtterance")]
+    ThreadVoiceEndOfUtterance => "thread/voice/endOfUtterance" {
+        params: v2::ThreadVoiceEndOfUtteranceParams,
+        serialization: None,
+        response: v2::ThreadVoiceEndOfUtteranceResponse,
     },
     #[experimental("thread/voice/synthesize")]
     ThreadVoiceSynthesize => "thread/voice/synthesize" {
         params: v2::ThreadVoiceSynthesizeParams,
-        serialization: thread_id(params.thread_id),
+        serialization: None,
         response: v2::ThreadVoiceSynthesizeResponse,
     },
     ThreadMetadataUpdate => "thread/metadata/update" {

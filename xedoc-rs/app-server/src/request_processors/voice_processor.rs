@@ -18,17 +18,24 @@ use std::sync::TryLockError;
 use std::sync::mpsc;
 use std::time::Duration;
 use std::time::Instant;
+use xedoc_app_server_protocol::ThreadVoiceEndOfUtteranceParams;
+use xedoc_app_server_protocol::ThreadVoiceEndOfUtteranceResponse;
+use xedoc_app_server_protocol::ThreadVoiceLiveSessionParams;
+use xedoc_app_server_protocol::ThreadVoiceLiveSessionResponse;
 use xedoc_app_server_protocol::ThreadVoiceStatusParams;
 use xedoc_app_server_protocol::ThreadVoiceStatusResponse;
 use xedoc_app_server_protocol::ThreadVoiceSynthesizeParams;
 use xedoc_app_server_protocol::ThreadVoiceSynthesizeResponse;
 use xedoc_app_server_protocol::ThreadVoiceTranscribeParams;
 use xedoc_app_server_protocol::ThreadVoiceTranscribeResponse;
+use xedoc_http_client::ClientRouteClass;
 use xedoc_install_context::InstallContext;
 use xedoc_login::XedocAuth;
 
 const MAX_INPUT_AUDIO_BYTES: usize = 1_000_000;
 const MAX_TTS_TEXT_BYTES: usize = 1200;
+const MAX_LIVE_SDP_BYTES: usize = 24 * 1024;
+const LIVE_SESSIONS_ENDPOINT: &str = "https://api.openai.com/v1/live/sessions";
 const MAX_WORKER_REQUEST_BYTES: usize = 1_500_000;
 const MAX_WORKER_RESPONSE_BYTES: usize = 4_000_000;
 const VOICE_WORKER_OPERATION_TIMEOUT: Duration = Duration::from_secs(240);
@@ -41,6 +48,7 @@ pub(crate) struct VoiceRequestProcessor {
     config: Arc<Config>,
     runtime: Result<VoiceRuntime, String>,
     worker: Arc<Mutex<Option<VoiceWorker>>>,
+    end_of_utterance_worker: Arc<Mutex<Option<VoiceWorker>>>,
 }
 
 #[derive(Clone)]
@@ -67,6 +75,7 @@ impl VoiceRequestProcessor {
             config,
             runtime: voice_runtime(),
             worker: Arc::new(Mutex::new(None)),
+            end_of_utterance_worker: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -77,9 +86,8 @@ impl VoiceRequestProcessor {
     ) -> Result<ThreadVoiceStatusResponse, JSONRPCErrorError> {
         self.ensure_thread(&params.thread_id).await?;
         let auth = self.auth_manager.auth().await;
-        let unavailable_reason = if !auth.as_ref().is_some_and(openai_auth_is_configured) {
-            Some("Configure OpenAI OAuth or an API key on the host to use voice.".to_string())
-        } else if let Err(reason) = &self.runtime {
+        let live_available = auth.as_ref().and_then(XedocAuth::api_key).is_some();
+        let unavailable_reason = if let Err(reason) = &self.runtime {
             Some(reason.clone())
         } else {
             self.worker_request(serde_json::json!({"action": "status"}))
@@ -95,6 +103,84 @@ impl VoiceRequestProcessor {
         Ok(ThreadVoiceStatusResponse {
             available: unavailable_reason.is_none(),
             unavailable_reason,
+            live_available,
+            live_unavailable_reason: (!live_available).then(|| {
+                "GPT-Live requires an OpenAI API key configured on the host; OAuth alone is not supported.".to_string()
+            }),
+        })
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub(crate) async fn live_session(
+        &self,
+        params: ThreadVoiceLiveSessionParams,
+    ) -> Result<ThreadVoiceLiveSessionResponse, JSONRPCErrorError> {
+        self.ensure_thread(&params.thread_id).await?;
+        if params.sdp.len() > MAX_LIVE_SDP_BYTES || !params.sdp.trim_start().starts_with("v=0") {
+            return Err(invalid_request(
+                "GPT-Live SDP offer is invalid or too large",
+            ));
+        }
+
+        let api_key = self
+            .auth_manager
+            .auth()
+            .await
+            .as_ref()
+            .and_then(XedocAuth::api_key)
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                invalid_request(
+                    "GPT-Live requires an OpenAI API key configured on the host; OAuth alone is not supported.",
+                )
+            })?;
+        let client = self
+            .config
+            .http_client_factory()
+            .build_client_without_request_logging(LIVE_SESSIONS_ENDPOINT, ClientRouteClass::Api)
+            .map_err(|_| internal_error("could not prepare the GPT-Live connection"))?;
+        let request = serde_json::json!({
+            "session": {
+                "model": "gpt-live-1.1",
+                "instructions": "You are Xedoc's voice interface. For every user turn, delegate the request to the Xedoc assistant and wait for its result before responding. Do not answer the user's request yourself. Speak concisely using the result returned by Xedoc.",
+                "delegation": { "type": "client", "acknowledgement_delay_ms": 800 },
+            },
+            "transport": {
+                "type": "webrtc",
+                "sdp": params.sdp,
+            },
+        });
+        let response = client
+            .post(LIVE_SESSIONS_ENDPOINT)
+            .bearer_auth(api_key)
+            .timeout(Duration::from_secs(30))
+            .json(&request)
+            .send()
+            .await
+            .map_err(|_| internal_error("GPT-Live session request failed"))?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(internal_error(format!(
+                "GPT-Live session request failed with HTTP {status}"
+            )));
+        }
+        let body = response
+            .bytes()
+            .await
+            .map_err(|_| internal_error("GPT-Live returned an invalid session response"))?;
+        if body.len() > MAX_LIVE_SDP_BYTES * 2 {
+            return Err(internal_error("GPT-Live session response is too large"));
+        }
+        let response: JsonValue = serde_json::from_slice(&body)
+            .map_err(|_| internal_error("GPT-Live returned an invalid session response"))?;
+        let sdp = response
+            .get("transport")
+            .and_then(|transport| transport.get("sdp"))
+            .and_then(JsonValue::as_str)
+            .filter(|sdp| sdp.len() <= MAX_LIVE_SDP_BYTES && sdp.trim_start().starts_with("v=0"))
+            .ok_or_else(|| internal_error("GPT-Live returned an invalid SDP answer"))?;
+        Ok(ThreadVoiceLiveSessionResponse {
+            sdp: sdp.to_string(),
         })
     }
 
@@ -123,10 +209,44 @@ impl VoiceRequestProcessor {
         let text = response
             .get("text")
             .and_then(JsonValue::as_str)
-            .filter(|text| !text.trim().is_empty())
-            .ok_or_else(|| internal_error("local speech recognition returned no text"))?;
+            .ok_or_else(|| internal_error("local speech recognition returned invalid text"))?;
         Ok(ThreadVoiceTranscribeResponse {
             text: text.to_string(),
+        })
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub(crate) async fn end_of_utterance(
+        &self,
+        params: ThreadVoiceEndOfUtteranceParams,
+    ) -> Result<ThreadVoiceEndOfUtteranceResponse, JSONRPCErrorError> {
+        self.require_voice_available(&params.thread_id).await?;
+        let threshold = params.confidence_threshold.unwrap_or(0.8);
+        if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
+            return Err(invalid_request(
+                "voice confidence threshold must be between 0 and 1",
+            ));
+        }
+        if params.audio_base64.is_empty()
+            || params.audio_base64.len() > MAX_INPUT_AUDIO_BYTES.div_ceil(3) * 4
+        {
+            return Err(invalid_request("voice recording is empty or too large"));
+        }
+        let response = self
+            .worker_request(serde_json::json!({
+                "action": "endOfUtterance",
+                "audioBase64": params.audio_base64,
+                "confidenceThreshold": threshold,
+            }))
+            .await?;
+        let probability = response
+            .get("probability")
+            .and_then(JsonValue::as_f64)
+            .filter(|value| (0.0..=1.0).contains(value))
+            .ok_or_else(|| internal_error("local turn detection returned invalid probability"))?;
+        Ok(ThreadVoiceEndOfUtteranceResponse {
+            probability,
+            end_of_utterance: probability >= threshold,
         })
     }
 
@@ -159,14 +279,10 @@ impl VoiceRequestProcessor {
     }
 
     async fn require_voice_available(&self, thread_id: &str) -> Result<(), JSONRPCErrorError> {
-        let status = self
-            .status(ThreadVoiceStatusParams {
-                thread_id: thread_id.to_string(),
-            })
-            .await?;
-        if let Some(reason) = status.unavailable_reason {
-            return Err(invalid_request(reason));
-        }
+        self.ensure_thread(thread_id).await?;
+        self.runtime
+            .as_ref()
+            .map_err(|reason| invalid_request(reason.clone()))?;
         Ok(())
     }
 
@@ -183,7 +299,11 @@ impl VoiceRequestProcessor {
     async fn worker_request(&self, request: JsonValue) -> Result<JsonValue, JSONRPCErrorError> {
         let runtime = self.runtime.clone().map_err(invalid_request)?;
         let xedoc_home = self.config.xedoc_home.to_path_buf();
-        let worker_state = Arc::clone(&self.worker);
+        let worker_state = Arc::clone(if request["action"] == "endOfUtterance" {
+            &self.end_of_utterance_worker
+        } else {
+            &self.worker
+        });
         let response = tokio::task::spawn_blocking(move || {
             let deadline = Instant::now() + VOICE_WORKER_OPERATION_TIMEOUT;
             let mut worker = loop {
@@ -381,10 +501,6 @@ fn voice_runtime() -> Result<VoiceRuntime, String> {
         python,
         site_packages,
     })
-}
-
-fn openai_auth_is_configured(auth: &XedocAuth) -> bool {
-    auth.api_key().is_some() || auth.is_chatgpt_auth() || auth.is_external_chatgpt_tokens()
 }
 
 fn normalize_locale(locale: &str) -> &'static str {

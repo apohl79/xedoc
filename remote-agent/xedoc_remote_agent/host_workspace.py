@@ -30,6 +30,7 @@ _WEB_TRANSCRIPT_LIMIT = 900_000
 _VOICE_TRANSCRIPT_LIMIT = 16_384
 _VOICE_TURN_TIMEOUT = 120
 _VOICE_RPC_TIMEOUT = 300.0
+_VOICE_LIVE_SDP_LIMIT = 24 * 1024
 _VOICE_AUDIO_BASE64_LIMIT = 1_333_336
 _VOICE_SYNTHESIS_BASE64_LIMIT = 4_000_000
 _PROJECT_CLONE_TIMEOUT = 600
@@ -168,9 +169,9 @@ class HostWorkspaces:
         self._session_state_path = home / "host-gui" / "closed-sessions.json"
         self._closed_sessions = self._read_session_state()
         self._client = None
-        self._voice_client = None
+        self._voice_clients = {"speech": None, "endOfUtterance": None}
         self._activity_client = None
-        self._voice_lock = threading.Lock()
+        self._voice_locks = {key: threading.Lock() for key in self._voice_clients}
         self._activity_lock = threading.Lock()
         self._active_sessions_lock = threading.Lock()
         self._active_sessions_cache: tuple[float, list[dict]] | None = None
@@ -277,19 +278,20 @@ class HostWorkspaces:
                 raise map_controller_error(error) from error
 
     def _voice_request(self, method: str, params: dict) -> dict:
-        with self._voice_lock:
+        lane = "endOfUtterance" if method.endswith("/endOfUtterance") else "speech"
+        with self._voice_locks[lane]:
             try:
                 if self._closed:
                     raise BrokerError.unavailable()
-                if self._voice_client is None:
-                    self._voice_client = self._new_client(
+                if self._voice_clients[lane] is None:
+                    self._voice_clients[lane] = self._new_client(
                         observe_notifications=False, timeout=_VOICE_RPC_TIMEOUT
                     )
-                return self._voice_client.request(method, params)
+                return self._voice_clients[lane].request(method, params)
             except Exception as error:
-                if self._voice_client is not None:
-                    self._voice_client.close()
-                    self._voice_client = None
+                if self._voice_clients[lane] is not None:
+                    self._voice_clients[lane].close()
+                    self._voice_clients[lane] = None
                 raise map_controller_error(error) from error
 
     def _activity_request(self, method: str, params: dict) -> dict:
@@ -1328,23 +1330,25 @@ class HostWorkspaces:
         for _ in range(10):
             params = {
                 "threadId": thread_id,
-                "turnId": turn_id,
-                "limit": 40,
+                "limit": 10,
                 "sortDirection": "desc",
+                "itemsView": "full",
             }
             if cursor:
                 params["cursor"] = cursor
-            page = self._request("thread/items/list", params)
+            page = self._request("thread/turns/list", params)
             for entry in page.get("data", []):
-                item = entry.get("item") if isinstance(entry, dict) else None
-                if (
-                    isinstance(item, dict)
-                    and item.get("type") == "agentMessage"
-                    and isinstance(item.get("text"), str)
-                    and item["text"].strip()
-                ):
-                    answer = item["text"][:_VOICE_TRANSCRIPT_LIMIT]
-                    break
+                if not isinstance(entry, dict) or entry.get("id") != turn_id:
+                    continue
+                for item in reversed(entry.get("items", [])):
+                    if (
+                        isinstance(item, dict)
+                        and item.get("type") == "agentMessage"
+                        and isinstance(item.get("text"), str)
+                        and item["text"].strip()
+                    ):
+                        answer = item["text"][:_VOICE_TRANSCRIPT_LIMIT]
+                        break
             if answer:
                 break
             next_cursor = page.get("nextCursor")
@@ -1361,7 +1365,29 @@ class HostWorkspaces:
         return {
             "available": response.get("available") is True,
             "unavailableReason": response.get("unavailableReason"),
+            "liveAvailable": response.get("liveAvailable") is True,
+            "liveUnavailableReason": response.get("liveUnavailableReason"),
         }
+
+    def live_voice_session(self, thread_id: str, sdp: Any) -> dict:
+        if (
+            not isinstance(sdp, str)
+            or len(sdp.encode("utf-8")) > _VOICE_LIVE_SDP_LIMIT
+            or not sdp.lstrip().startswith("v=0")
+        ):
+            raise BrokerError.invalid_request("GPT-Live SDP offer is invalid or too large")
+        response = self._voice_request(
+            "thread/voice/liveSession",
+            {"threadId": thread_id, "sdp": sdp},
+        )
+        answer = response.get("sdp")
+        if (
+            not isinstance(answer, str)
+            or len(answer.encode("utf-8")) > _VOICE_LIVE_SDP_LIMIT
+            or not answer.lstrip().startswith("v=0")
+        ):
+            raise BrokerError.unavailable("GPT-Live returned an invalid SDP answer")
+        return {"sdp": answer}
 
     def transcribe_voice(self, thread_id: str, audio_base64: Any, locale: Any) -> dict:
         if (
@@ -1378,6 +1404,24 @@ class HostWorkspaces:
                 "threadId": thread_id,
                 "audioBase64": audio_base64,
                 "locale": locale,
+            },
+        )
+
+    def end_of_utterance_voice(
+        self, thread_id: str, audio_base64: Any, confidence_threshold: Any
+    ) -> dict:
+        if (
+            not isinstance(audio_base64, str)
+            or not audio_base64
+            or len(audio_base64) > _VOICE_AUDIO_BASE64_LIMIT
+        ):
+            raise BrokerError.invalid_request("Voice recording is empty or too large")
+        return self._voice_request(
+            "thread/voice/endOfUtterance",
+            {
+                "threadId": thread_id,
+                "audioBase64": audio_base64,
+                "confidenceThreshold": confidence_threshold,
             },
         )
 
@@ -1411,10 +1455,11 @@ class HostWorkspaces:
             if self._client is not None:
                 self._client.close()
                 self._client = None
-        with self._voice_lock:
-            if self._voice_client is not None:
-                self._voice_client.close()
-                self._voice_client = None
+        for lane, lock in self._voice_locks.items():
+            with lock:
+                if self._voice_clients[lane] is not None:
+                    self._voice_clients[lane].close()
+                    self._voice_clients[lane] = None
         with self._activity_lock:
             if self._activity_client is not None:
                 self._activity_client.close()

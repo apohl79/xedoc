@@ -1,4 +1,4 @@
-"""Local Whisper transcription and Piper synthesis worker."""
+"""Local Whisper transcription, Smart Turn detection, and Piper synthesis worker."""
 
 import base64
 import hashlib
@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
 import numpy
+import onnxruntime
 import sherpa_onnx
 
 
@@ -33,6 +34,17 @@ WHISPER = {
         "tiny-decoder.int8.onnx",
         "tiny-tokens.txt",
     ),
+}
+SMART_TURN = {
+    "name": "smart-turn-v3.2-cpu",
+    "url": (
+        "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/"
+        "f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx"
+    ),
+    "sha256": "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f",
+    "size": 8679182,
+    "file": "smart-turn-v3.2-cpu.onnx",
+    "files": ("smart-turn-v3.2-cpu.onnx",),
 }
 TTS_MODELS = {
     "en": {
@@ -163,21 +175,24 @@ def model_directory(cache: Path, manifest: dict) -> Path:
 
             extracted = staging / "extracted"
             extracted.mkdir()
-            with tarfile.open(archive_path, "r:bz2") as archive:
-                members = archive.getmembers()
-                for member in members:
-                    name = PurePosixPath(member.name)
-                    if (
-                        name.is_absolute()
-                        or ".." in name.parts
-                        or not (member.isfile() or member.isdir())
-                    ):
-                        raise ValueError(
-                            "The speech model archive contains an unsafe path"
-                        )
-                archive.extractall(extracted, members=members, filter="data")
-
-            model = extracted / manifest["directory"]
+            if "file" in manifest:
+                model = extracted
+                os.replace(archive_path, model / manifest["file"])
+            else:
+                with tarfile.open(archive_path, "r:bz2") as archive:
+                    members = archive.getmembers()
+                    for member in members:
+                        name = PurePosixPath(member.name)
+                        if (
+                            name.is_absolute()
+                            or ".." in name.parts
+                            or not (member.isfile() or member.isdir())
+                        ):
+                            raise ValueError(
+                                "The speech model archive contains an unsafe path"
+                            )
+                    archive.extractall(extracted, members=members, filter="data")
+                model = extracted / manifest["directory"]
             if not model.is_dir() or any(
                 not (model / name).is_file() for name in manifest["files"]
             ):
@@ -228,9 +243,73 @@ def transcribe(request: dict, cache: Path, recognizers: dict):
     stream.accept_waveform(16000, read_input_audio(request["audioBase64"]))
     recognizer.decode_stream(stream)
     text = stream.result.text.strip()
-    if not text:
-        raise ValueError("No speech was recognized")
     return {"text": text[:16000]}
+
+
+def smart_turn_features(samples):
+    """Compute the normalized Whisper log-mel input expected by Smart Turn v3."""
+    samples = samples[-128000:]
+    samples = numpy.pad(samples, (128000 - samples.size, 0))
+    samples = (samples - samples.mean()) / numpy.sqrt(samples.var() + 1e-7)
+
+    # Slaney mel frequencies are linear below 1 kHz and logarithmic above it.
+    mel_points = numpy.linspace(0.0, 15.0 + numpy.log(8.0) * 27 / numpy.log(6.4), 82)
+    frequencies = mel_points * (200.0 / 3)
+    logarithmic = mel_points >= 15
+    frequencies[logarithmic] = 1000 * numpy.exp(
+        (mel_points[logarithmic] - 15) * numpy.log(6.4) / 27
+    )
+    fft_frequencies = numpy.linspace(0.0, 8000.0, 201)
+    distances = frequencies[:, None] - fft_frequencies[None, :]
+    bandwidths = numpy.diff(frequencies)[:, None]
+    filters = numpy.maximum(
+        0.0,
+        numpy.minimum(
+            -distances[:-2] / bandwidths[:-1],
+            distances[2:] / bandwidths[1:],
+        ),
+    )
+    filters *= (2.0 / (frequencies[2:] - frequencies[:-2]))[:, None]
+
+    padded = numpy.pad(samples.astype(numpy.float64), (200, 200), mode="reflect")
+    frames = numpy.lib.stride_tricks.sliding_window_view(padded, 400)[::160]
+    window = 0.5 - 0.5 * numpy.cos(2 * numpy.pi * numpy.arange(400) / 400)
+    spectrum = numpy.abs(numpy.fft.rfft(frames * window, axis=-1)) ** 2
+    log_mel = numpy.log10(numpy.maximum(1e-10, filters @ spectrum.T))[:, :-1]
+    log_mel = numpy.maximum(log_mel, log_mel.max() - 8)
+    return ((log_mel + 4) / 4).astype(numpy.float32)[None, :, :]
+
+
+def end_of_utterance(request: dict, cache: Path, recognizers: dict):
+    threshold = request.get("confidenceThreshold", 0.8)
+    if (
+        isinstance(threshold, bool)
+        or not isinstance(threshold, (int, float))
+        or not 0 <= threshold <= 1
+    ):
+        raise ValueError("End-of-utterance confidence must be between 0 and 1")
+    samples = read_input_audio(request["audioBase64"])
+    session = recognizers.get("endOfUtterance")
+    if session is None:
+        directory = model_directory(cache, SMART_TURN)
+        options = onnxruntime.SessionOptions()
+        options.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL
+        options.inter_op_num_threads = 1
+        options.intra_op_num_threads = 1
+        options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
+        session = onnxruntime.InferenceSession(
+            str(directory / SMART_TURN["file"]),
+            sess_options=options,
+            providers=["CPUExecutionProvider"],
+        )
+        recognizers["endOfUtterance"] = session
+    probability = float(
+        session.run(None, {"input_features": smart_turn_features(samples)})[0][0].item()
+    )
+    return {
+        "probability": probability,
+        "endOfUtterance": probability >= threshold,
+    }
 
 
 def synthesize(request: dict, cache: Path, synthesizers: dict):
@@ -288,6 +367,8 @@ def handle(request: dict, cache: Path, recognizers: dict, synthesizers: dict):
         return {}
     if request.get("action") == "transcribe":
         return transcribe(request, cache, recognizers)
+    if request.get("action") == "endOfUtterance":
+        return end_of_utterance(request, cache, recognizers)
     if request.get("action") == "synthesize":
         return synthesize(request, cache, synthesizers)
     raise ValueError("Unsupported voice action")

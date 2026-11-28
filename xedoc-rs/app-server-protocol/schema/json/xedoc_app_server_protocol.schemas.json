@@ -895,6 +895,30 @@
             },
             "method": {
               "enum": [
+                "thread/voice/liveSession"
+              ],
+              "title": "Thread/voice/liveSessionRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/ThreadVoiceLiveSessionParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Thread/voice/liveSessionRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/v2/RequestId"
+            },
+            "method": {
+              "enum": [
                 "thread/voice/transcribe"
               ],
               "title": "Thread/voice/transcribeRequestMethod",
@@ -910,6 +934,30 @@
             "params"
           ],
           "title": "Thread/voice/transcribeRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/v2/RequestId"
+            },
+            "method": {
+              "enum": [
+                "thread/voice/endOfUtterance"
+              ],
+              "title": "Thread/voice/endOfUtteranceRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/ThreadVoiceEndOfUtteranceParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Thread/voice/endOfUtteranceRequest",
           "type": "object"
         },
         {
@@ -23652,6 +23700,79 @@
         ],
         "type": "string"
       },
+      "ThreadVoiceEndOfUtteranceParams": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "audioBase64": {
+            "type": "string"
+          },
+          "confidenceThreshold": {
+            "description": "Completion probability required to end the turn; defaults to 0.8.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "audioBase64",
+          "threadId"
+        ],
+        "title": "ThreadVoiceEndOfUtteranceParams",
+        "type": "object"
+      },
+      "ThreadVoiceEndOfUtteranceResponse": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "endOfUtterance": {
+            "type": "boolean"
+          },
+          "probability": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "endOfUtterance",
+          "probability"
+        ],
+        "title": "ThreadVoiceEndOfUtteranceResponse",
+        "type": "object"
+      },
+      "ThreadVoiceLiveSessionParams": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "sdp": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sdp",
+          "threadId"
+        ],
+        "title": "ThreadVoiceLiveSessionParams",
+        "type": "object"
+      },
+      "ThreadVoiceLiveSessionResponse": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "sdp": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sdp"
+        ],
+        "title": "ThreadVoiceLiveSessionResponse",
+        "type": "object"
+      },
       "ThreadVoiceStatusParams": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
@@ -23671,6 +23792,15 @@
           "available": {
             "type": "boolean"
           },
+          "liveAvailable": {
+            "type": "boolean"
+          },
+          "liveUnavailableReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "unavailableReason": {
             "type": [
               "string",
@@ -23679,7 +23809,8 @@
           }
         },
         "required": [
-          "available"
+          "available",
+          "liveAvailable"
         ],
         "title": "ThreadVoiceStatusResponse",
         "type": "object"

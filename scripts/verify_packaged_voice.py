@@ -134,7 +134,15 @@ def main():
                 thread_id = thread["thread"]["id"]
                 params = {"threadId": thread_id}
                 status = request("thread/voice/status", params)
-                assert status == {"available": True, "unavailableReason": None}, status
+                assert status == {
+                    "available": True,
+                    "unavailableReason": None,
+                    "liveAvailable": False,
+                    "liveUnavailableReason": (
+                        "GPT-Live requires an OpenAI API key configured on the host; "
+                        "OAuth alone is not supported."
+                    ),
+                }, status
                 print("PASS: stored OAuth enables the packaged worker", flush=True)
 
                 for locale, text, expected in (
@@ -183,11 +191,37 @@ def main():
                         f"PASS: {locale} synthesis → transcription: {result['text']}",
                         flush=True,
                     )
+                    if locale == "en":
+                        eou_params = {
+                            **params,
+                            "audioBase64": base64.b64encode(output.getvalue()).decode(),
+                        }
+                        decision = request("thread/voice/endOfUtterance", eou_params)
+                        probability = decision["probability"]
+                        assert 0 < probability < 1, decision
+                        assert decision["endOfUtterance"] == (probability >= 0.8), (
+                            decision
+                        )
+                        for threshold in (0, 1):
+                            result = request(
+                                "thread/voice/endOfUtterance",
+                                {**eou_params, "confidenceThreshold": threshold},
+                            )
+                            assert result == {
+                                "probability": probability,
+                                "endOfUtterance": probability >= threshold,
+                            }, result
+                        print(
+                            f"PASS: Smart Turn probability {probability:.6f}; default/0/1 thresholds",
+                            flush=True,
+                        )
                 request("account/logout", {})
                 status = request("thread/voice/status", params)
-                assert not status["available"], status
-                assert "OpenAI" in status["unavailableReason"], status
-                print("PASS: missing auth is reported after logout", flush=True)
+                assert status["available"], status
+                assert status["unavailableReason"] is None, status
+                assert not status["liveAvailable"], status
+                assert "GPT-Live" in status["liveUnavailableReason"], status
+                print("PASS: local speech remains available after logout", flush=True)
                 request(
                     "account/login/start",
                     {
@@ -196,7 +230,12 @@ def main():
                     },
                 )
                 status = request("thread/voice/status", params)
-                assert status == {"available": True, "unavailableReason": None}, status
+                assert status == {
+                    "available": True,
+                    "unavailableReason": None,
+                    "liveAvailable": True,
+                    "liveUnavailableReason": None,
+                }, status
                 print("PASS: configured API-key auth also enables voice", flush=True)
             finally:
                 server.stdin.close()

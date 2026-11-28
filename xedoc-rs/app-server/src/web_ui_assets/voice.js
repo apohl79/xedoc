@@ -2,31 +2,100 @@
 
 (() => {
   const button = document.getElementById("voice");
-  const optionsButton = document.getElementById("voice-options");
   const menu = document.getElementById("voice-menu");
-  const backend = document.getElementById("voice-backend");
+  const providerButtons = {
+    auto: document.getElementById("voice-provider-auto"),
+    live: document.getElementById("voice-provider-live"),
+    local: document.getElementById("voice-provider-local"),
+  };
   const backendNote = document.getElementById("voice-backend-note");
   const status = document.getElementById("voice-status");
+  const confidence = document.getElementById("voice-confidence");
   const sessionMatch = location.pathname.match(/^\/session-ui\/([^/]+)(?:\/|$)/);
-  if (!button || !optionsButton || !menu || !backend || !backendNote || !status || !sessionMatch) return;
+  if (!button || !menu || Object.values(providerButtons).some((item) => !item)
+      || !backendNote || !status || !confidence || !sessionMatch) return;
 
   const guiToken = sessionMatch[1];
   const AudioContext = window.AudioContext || window.webkitAudioContext;
   const targetSampleRate = 16_000;
   const silenceThreshold = 0.018;
-  const silenceDurationMs = 800;
+  const minimumSilenceMs = 400;
   const maxRecordingDurationMs = 24_000;
   const maxSynthesisTextBytes = 1000;
   const encoder = new TextEncoder();
   let activeSession = null;
-  let voiceAvailable = false;
+  let voiceCapabilities = {
+    available: false,
+    unavailableReason: "Voice availability could not be checked.",
+    liveAvailable: false,
+    liveUnavailableReason: "Voice availability could not be checked.",
+  };
+  let selectedProvider = "auto";
+  try {
+    const saved = localStorage.getItem("xedoc-voice-provider");
+    if (Object.hasOwn(providerButtons, saved)) selectedProvider = saved;
+  } catch {}
+  try {
+    const saved = Number(localStorage.getItem("xedoc-voice-confidence"));
+    if (saved >= 1 && saved <= 100) confidence.value = String(saved);
+  } catch {}
+  confidence.addEventListener("change", () => {
+    confidence.value = String(Math.max(1, Math.min(100, Math.round(Number(confidence.value) || 80))));
+    try { localStorage.setItem("xedoc-voice-confidence", confidence.value); } catch {}
+  });
+
+  function confidenceThreshold() {
+    const value = Number(confidence.value);
+    return (value >= 1 && value <= 100 ? value : 80) / 100;
+  }
 
   button.hidden = false;
-  optionsButton.hidden = false;
-  button.disabled = true;
+  button.disabled = false;
 
   function setStatus(message) {
     status.textContent = message;
+  }
+
+  function resolvedProvider() {
+    return selectedProvider === "auto"
+      ? voiceCapabilities.liveAvailable ? "live" : "local"
+      : selectedProvider;
+  }
+
+  function providerAvailable(provider) {
+    return provider === "live" ? voiceCapabilities.liveAvailable : voiceCapabilities.available;
+  }
+
+  function unavailableReason(provider) {
+    return provider === "live"
+      ? voiceCapabilities.liveUnavailableReason
+      : voiceCapabilities.unavailableReason;
+  }
+
+  function updateProviderMenu() {
+    for (const [provider, providerButton] of Object.entries(providerButtons)) {
+      providerButton.setAttribute("aria-checked", selectedProvider === provider ? "true" : "false");
+      providerButton.disabled = Boolean(activeSession);
+    }
+    const automaticProvider = resolvedProvider();
+    if (selectedProvider === "auto") {
+      setStatus(providerAvailable(automaticProvider)
+        ? `Automatic is using ${automaticProvider === "live" ? "GPT-Live" : "local speech"}.`
+        : `No voice provider is ready. ${unavailableReason(automaticProvider) || ""}`);
+    } else if (providerAvailable(selectedProvider)) {
+      setStatus(selectedProvider === "live"
+        ? "GPT-Live uses its own turn detection and delegates each turn to Xedoc."
+        : "Local speech uses host STT/TTS and Smart Turn; Xedoc handles reasoning.");
+    } else {
+      setStatus(unavailableReason(selectedProvider) || "This voice provider is unavailable.");
+    }
+    backendNote.textContent = voiceCapabilities.liveAvailable
+      ? "GPT-Live uses the host API key; Local speech models run on the host."
+      : `${voiceCapabilities.liveUnavailableReason || "GPT-Live is unavailable."} Local speech models run on the host.`;
+  }
+
+  function canStartVoice() {
+    return providerAvailable(resolvedProvider());
   }
 
   function positionMenu(x, y, alignRight = false, above = false) {
@@ -36,14 +105,12 @@
     const top = above ? y - bounds.height : y;
     menu.style.left = `${Math.max(8, Math.min(left, innerWidth - bounds.width - 8))}px`;
     menu.style.top = `${Math.max(8, Math.min(top, innerHeight - bounds.height - 8))}px`;
-    optionsButton.setAttribute("aria-expanded", "true");
-    if (!voiceAvailable) button.setAttribute("aria-expanded", "true");
+    button.setAttribute("aria-expanded", "true");
   }
 
   function closeMenu() {
     menu.hidden = true;
-    optionsButton.setAttribute("aria-expanded", "false");
-    if (!voiceAvailable) button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-expanded", "false");
   }
 
   function isActive(session) {
@@ -56,6 +123,55 @@
 
   function stopMicrophone(microphone) {
     for (const track of microphone?.getTracks() || []) track.stop();
+  }
+
+  function liveEventId(prefix) {
+    const suffix = globalThis.crypto?.randomUUID
+      ? globalThis.crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    return `${prefix}-${suffix}`;
+  }
+
+  function sendLiveEvent(session, type, fields = {}) {
+    if (session.dataChannel?.readyState !== "open") {
+      throw new Error("GPT-Live data channel is not connected.");
+    }
+    session.dataChannel.send(JSON.stringify({
+      type,
+      event_id: liveEventId("xedoc"),
+      ...fields,
+    }));
+  }
+
+  function releaseLiveConnection(session, stopStream = true) {
+    if (session.dataChannel?.readyState !== "closed") session.dataChannel?.close();
+    session.peerConnection?.close();
+    if (session.remoteAudio) {
+      session.remoteAudio.pause();
+      session.remoteAudio.srcObject = null;
+      session.remoteAudio.remove();
+      session.remoteAudio = null;
+    }
+    if (stopStream) {
+      stopMicrophone(session.microphone);
+      session.microphone = null;
+    }
+  }
+
+  function closeLiveConnection(session) {
+    if (session.dataChannel?.readyState !== "open" || !session.liveStarted || session.liveClosed) {
+      releaseLiveConnection(session);
+      return;
+    }
+    try {
+      sendLiveEvent(session, "session.close");
+    } catch {}
+    stopMicrophone(session.microphone);
+    session.microphone = null;
+    void Promise.race([
+      session.liveClosedPromise,
+      new Promise((resolve) => setTimeout(resolve, 1500)),
+    ]).finally(() => releaseLiveConnection(session, false));
   }
 
   async function post(path, body) {
@@ -72,28 +188,18 @@
   async function loadVoiceStatus() {
     setStatus("Checking voice availability…");
     try {
-      const result = await post("/api/session/voice/mode", {});
-      voiceAvailable = result.available === true;
-      if (voiceAvailable) {
-        setStatus("Local voice is ready.");
-      } else {
-        const reason = result.unavailableReason || "Update Xedoc on the host to use voice.";
-        setStatus(`Voice unavailable. ${reason}`);
-      }
+      voiceCapabilities = await post("/api/session/voice/mode", {});
     } catch {
-      voiceAvailable = false;
-      setStatus("Voice availability could not be checked.");
+      voiceCapabilities = {
+        available: false,
+        unavailableReason: "Voice availability could not be checked.",
+        liveAvailable: false,
+        liveUnavailableReason: "Voice availability could not be checked.",
+      };
     }
-    backendNote.hidden = !voiceAvailable;
-    backend.setAttribute("aria-checked", voiceAvailable ? "true" : "false");
-    button.disabled = false;
-    backend.disabled = !voiceAvailable;
-    button.title = voiceAvailable ? "Start voice conversation" : "Voice unavailable — show details";
+    updateProviderMenu();
+    button.title = canStartVoice() ? "Start voice conversation" : "Voice unavailable — show details";
     button.setAttribute("aria-label", button.title);
-    if (!voiceAvailable) {
-      button.setAttribute("aria-haspopup", "menu");
-      button.setAttribute("aria-expanded", "false");
-    }
   }
 
   function downsampleToPcm16(samples, sourceRate) {
@@ -199,7 +305,8 @@
     if (session.closed) return;
     session.closed = true;
     session.closing = false;
-    stopCapture(session);
+    if (session.provider === "live") closeLiveConnection(session);
+    else stopCapture(session);
     try {
       session.playback?.stop();
     } catch {
@@ -213,8 +320,9 @@
     activeSession = null;
     button.disabled = false;
     button.setAttribute("aria-pressed", "false");
-    button.setAttribute("aria-label", "Start voice conversation");
-    button.title = "Start voice conversation";
+    button.title = canStartVoice() ? "Start voice conversation" : "Voice unavailable — show details";
+    button.setAttribute("aria-label", button.title);
+    updateProviderMenu();
     setStatus(message);
   }
 
@@ -251,36 +359,100 @@
     }
   }
 
-  async function processUtterance(session) {
+  function updateTranscript(session, text) {
+    if (!text.trim()) return true;
+    const prefix = session.draftBase;
+    const draft = `${prefix}${prefix && !/\s$/.test(prefix) ? " " : ""}${text.trim()}`;
+    if (!window.XedocVoiceComposer.replace(session.draftText, draft, session.threadId)) {
+      finishVoice(session, "Voice stopped because the composer changed. Your draft was kept.");
+      return false;
+    }
+    session.draftText = draft;
+    return true;
+  }
+
+  async function transcribeSnapshot(session, audioBase64) {
+    const result = await post("/api/session/voice/transcribe", {
+      audioBase64, locale: navigator.language || "en-US",
+    });
+    if (canWork(session)) updateTranscript(session, result.text || "");
+    return result.text || "";
+  }
+
+  function analyzeAudio(session) {
+    if (!session.transcriptionInFlight
+        && session.recordingMs - session.lastTranscriptionMs >= 1000) {
+      session.lastTranscriptionMs = session.recordingMs;
+      session.transcriptionInFlight = transcribeSnapshot(session, wavBase64(session.samples))
+        .catch((error) => { if (canWork(session)) setStatus(error.message); })
+        .finally(() => { session.transcriptionInFlight = null; });
+    }
+    if (!session.eouInFlight && session.recordingMs - session.lastEouMs >= 500) {
+      const capturedMs = session.recordingMs;
+      const utterance = session.utterance;
+      session.lastEouMs = capturedMs;
+      session.eouInFlight = post("/api/session/voice/endOfUtterance", {
+        audioBase64: wavBase64(session.samples),
+        confidenceThreshold: confidenceThreshold(),
+      }).then((result) => {
+        if (canWork(session) && !session.busy && session.utterance === utterance
+            && result.probability >= confidenceThreshold()
+            && session.silenceMs >= minimumSilenceMs && session.lastSpeechMs <= capturedMs) {
+          void processUtterance(session);
+        }
+      }).catch((error) => {
+        if (canWork(session) && session.utterance === utterance) {
+          finishVoice(session, `Turn detection failed: ${error.message}`);
+        }
+      }).finally(() => { session.eouInFlight = null; });
+    }
+  }
+
+  async function processUtterance(session, action = "send") {
     const samples = session.samples;
-    session.samples = [];
-    session.preRoll = [];
-    session.speechStarted = false;
-    session.silenceMs = 0;
-    session.recordingMs = 0;
     session.busy = true;
+    stopCapture(session);
+    let submittedText = null;
     try {
       if (!samples.length) return;
       setStatus("Transcribing locally on the host…");
-      const locale = navigator.language || "en-US";
-      const transcript = await post("/api/session/voice/transcribe", {
-        audioBase64: wavBase64(samples),
-        locale,
-      });
+      await session.transcriptionInFlight;
       if (!canWork(session)) return;
-      if (typeof transcript.text !== "string" || !transcript.text.trim()) {
+      const text = await transcribeSnapshot(session, wavBase64(samples));
+      if (!canWork(session)) return;
+      if (action === "draft") {
+        finishVoice(session, "Recording limit reached. Your transcript is in the composer.");
+        return;
+      }
+      if (!text.trim()) {
         throw new Error("No speech was recognized. Try again.");
       }
+      submittedText = session.draftText;
+      if (!window.XedocVoiceComposer.replace(submittedText, "", session.threadId)) {
+        finishVoice(session, "Voice stopped because the composer changed. Your draft was kept.");
+        return;
+      }
       setStatus("Xedoc is responding…");
-      const result = await post("/api/session/voice/turn", { transcript: transcript.text });
+      const result = await post("/api/session/voice/turn", { transcript: submittedText });
+      submittedText = null;
       if (!canWork(session)) return;
       setStatus("Speaking Xedoc’s response…");
       await speakResponse(session, result.text);
       if (canWork(session)) setStatus("Listening…");
     } catch (error) {
       if (!canWork(session)) return;
-      setStatus(error instanceof Error ? error.message : "Voice request failed.");
+      if (submittedText) window.XedocVoiceComposer.replace("", submittedText, session.threadId);
+      finishVoice(session, error instanceof Error ? error.message : "Voice request failed.");
     } finally {
+      session.samples = [];
+      session.preRoll = [];
+      session.preRollMs = 0;
+      session.speechStarted = false;
+      session.silenceMs = 0;
+      session.recordingMs = 0;
+      session.lastSpeechMs = 0;
+      session.lastTranscriptionMs = 0;
+      session.lastEouMs = 0;
       session.busy = false;
       if (canWork(session)) void startCapture(session);
     }
@@ -302,6 +474,15 @@
         session.preRollMs -= (removed.length / targetSampleRate) * 1000;
       }
       if (loudness < silenceThreshold) return;
+      const draft = window.XedocVoiceComposer.read();
+      if (!draft) {
+        finishVoice(session, "Voice stopped because the composer is unavailable.");
+        return;
+      }
+      session.draftBase = draft.text;
+      session.draftText = draft.text;
+      session.threadId = draft.threadId;
+      session.utterance += 1;
       session.speechStarted = true;
       session.samples = session.preRoll;
       session.recordingMs = session.preRollMs;
@@ -314,14 +495,13 @@
 
     if (loudness >= silenceThreshold) {
       session.silenceMs = 0;
+      session.lastSpeechMs = session.recordingMs;
     } else {
       session.silenceMs += durationMs;
     }
 
-    if (session.recordingMs >= maxRecordingDurationMs || session.silenceMs >= silenceDurationMs) {
-      stopCapture(session);
-      void processUtterance(session);
-    }
+    if (session.recordingMs >= maxRecordingDurationMs) void processUtterance(session, "draft");
+    else analyzeAudio(session);
   }
 
   async function startCapture(session, initialStream = null) {
@@ -363,12 +543,337 @@
     }
   }
 
-  async function startVoice() {
+  function waitForIceGathering(peerConnection) {
+    if (peerConnection.iceGatheringState === "complete") return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        peerConnection.removeEventListener("icegatheringstatechange", checkState);
+        reject(new Error("Timed out gathering WebRTC connection details."));
+      }, 12_000);
+      const checkState = () => {
+        if (peerConnection.signalingState === "closed") {
+          clearTimeout(timer);
+          peerConnection.removeEventListener("icegatheringstatechange", checkState);
+          reject(new Error("GPT-Live connection was closed."));
+          return;
+        }
+        if (peerConnection.iceGatheringState === "complete") {
+          clearTimeout(timer);
+          peerConnection.removeEventListener("icegatheringstatechange", checkState);
+          resolve();
+        }
+      };
+      peerConnection.addEventListener("icegatheringstatechange", checkState);
+    });
+  }
+
+  function waitForLiveStarted(session) {
+    let timer;
+    return Promise.race([
+      session.liveStartedPromise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("GPT-Live did not start in time.")), 15_000);
+      }),
+    ]).finally(() => clearTimeout(timer));
+  }
+
+  function splitLiveText(text) {
+    const characters = Array.from(text.trim());
+    const chunks = [];
+    let chunk = "";
+    let chunkBytes = 0;
+    for (const character of characters) {
+      const characterBytes = encoder.encode(character).length;
+      if (chunkBytes + characterBytes > 400 && chunk) {
+        chunks.push(chunk);
+        chunk = "";
+        chunkBytes = 0;
+      }
+      chunk += character;
+      chunkBytes += characterBytes;
+    }
+    if (chunk) chunks.push(chunk);
+    return chunks;
+  }
+
+  function updateLiveTranscript(session, delta) {
+    if (typeof delta !== "string" || !delta) return;
+    if (!session.liveDraftStarted) {
+      const draft = window.XedocVoiceComposer.read();
+      if (!draft || draft.threadId !== session.threadId) {
+        finishVoice(session, "Voice stopped because the composer is unavailable.");
+        return;
+      }
+      session.draftBase = draft.text;
+      session.draftText = draft.text;
+      session.liveDraftStarted = true;
+    }
+    session.liveTranscript += delta;
+    const prefix = session.draftBase;
+    const text = `${prefix}${prefix && !/\s$/.test(prefix) ? " " : ""}${session.liveTranscript}`;
+    if (!window.XedocVoiceComposer.replace(session.draftText, text, session.threadId)) {
+      finishVoice(session, "Voice stopped because the composer changed. Your draft was kept.");
+      return;
+    }
+    session.draftText = text;
+  }
+
+  async function processLiveDelegations(session) {
+    if (session.processingDelegations) return;
+    session.processingDelegations = true;
+    while (session.liveDelegations.length && canWork(session)) {
+      const delegation = session.liveDelegations.shift();
+      try {
+        setStatus("Xedoc is responding…");
+        const result = await post("/api/session/voice/turn", {
+          transcript: delegation.transcript,
+        });
+        if (!canWork(session)) return;
+        if (typeof result.text !== "string" || !result.text.trim()) {
+          throw new Error("Xedoc returned no response.");
+        }
+        for (const chunk of splitLiveText(result.text)) {
+          sendLiveEvent(session, "session.commentary.append", {
+            delegation_id: delegation.id,
+            content: chunk,
+          });
+        }
+        setStatus("Listening with GPT-Live…");
+      } catch (error) {
+        if (!canWork(session)) return;
+        const currentDraft = window.XedocVoiceComposer.read();
+        if (currentDraft?.threadId === session.threadId && !currentDraft.text
+            && !session.liveTranscript) {
+          window.XedocVoiceComposer.replace("", delegation.transcript, session.threadId);
+        }
+        try {
+          sendLiveEvent(session, "session.commentary.append", {
+            delegation_id: delegation.id,
+            content: "I couldn't get a response from Xedoc. Please try again.",
+          });
+        } catch {}
+        setStatus(error instanceof Error ? error.message : "The Xedoc voice turn failed.");
+      }
+    }
+    session.processingDelegations = false;
+  }
+
+  function handleLiveEvent(session, event) {
+    if (event.type !== "session.closed" && !canWork(session)) return;
+    if (event.type === "session.started") {
+      session.liveStarted = true;
+      session.resolveLiveStarted?.();
+      if (canWork(session)) setStatus("Listening with GPT-Live…");
+    } else if (event.type === "session.input_transcript.delta") {
+      updateLiveTranscript(session, event.delta);
+    } else if (event.type === "session.delegation.created") {
+      if (event.delegation?.target !== "client" || typeof event.delegation.id !== "string") return;
+      const transcript = session.draftText?.trim();
+      if (!transcript) {
+        setStatus("GPT-Live requested Xedoc without a transcript.");
+        return;
+      }
+      try {
+        sendLiveEvent(session, "session.thinking.append", {
+          delegation_id: event.delegation.id,
+          content: "",
+        });
+      } catch {}
+      if (!window.XedocVoiceComposer.replace(session.draftText, "", session.threadId)) {
+        finishVoice(session, "Voice stopped because the composer changed. Your draft was kept.");
+        return;
+      }
+      session.liveDelegations.push({ id: event.delegation.id, transcript });
+      session.liveTranscript = "";
+      session.liveDraftStarted = false;
+      session.draftBase = "";
+      session.draftText = "";
+      void processLiveDelegations(session);
+    } else if (event.type === "error") {
+      const message = event.error?.message || "GPT-Live reported an error.";
+      session.rejectLiveStarted?.(new Error(message));
+      if (canWork(session) && session.liveStarted) finishVoice(session, message);
+    } else if (event.type === "session.closed") {
+      session.liveClosed = true;
+      session.resolveLiveClosed?.();
+      if (canWork(session)) finishVoice(session, "GPT-Live session closed.");
+    }
+  }
+
+  async function startLiveVoice(allowFallback) {
+    if (typeof RTCPeerConnection !== "function") {
+      if (allowFallback && voiceCapabilities.available) {
+        await startLocalVoice();
+        return;
+      }
+      setStatus("WebRTC is unavailable in this browser.");
+      return;
+    }
+    const draft = window.XedocVoiceComposer.read();
+    if (!draft) {
+      setStatus("Connect to the session before starting voice.");
+      return;
+    }
+    const session = {
+      provider: "live",
+      microphone: null,
+      peerConnection: null,
+      dataChannel: null,
+      remoteAudio: null,
+      threadId: draft.threadId,
+      draftBase: "",
+      draftText: "",
+      liveTranscript: "",
+      liveDraftStarted: false,
+      liveDelegations: [],
+      processingDelegations: false,
+      liveStarted: false,
+      liveClosed: false,
+      liveStartedPromise: null,
+      resolveLiveStarted: null,
+      rejectLiveStarted: null,
+      liveClosedPromise: null,
+      resolveLiveClosed: null,
+      closed: false,
+      closing: false,
+    };
+    session.liveStartedPromise = new Promise((resolve, reject) => {
+      session.resolveLiveStarted = resolve;
+      session.rejectLiveStarted = reject;
+    });
+    session.liveStartedPromise.catch(() => {});
+    session.liveClosedPromise = new Promise((resolve) => {
+      session.resolveLiveClosed = resolve;
+    });
+    activeSession = session;
+    button.disabled = true;
+    button.setAttribute("aria-pressed", "true");
+    button.setAttribute("aria-label", "Stop voice conversation");
+    button.title = "Stop voice conversation";
+    updateProviderMenu();
+    setStatus("Connecting to GPT-Live…");
+    try {
+      session.microphone = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      if (!canWork(session)) {
+        releaseLiveConnection(session);
+        return;
+      }
+      session.peerConnection = new RTCPeerConnection();
+      session.remoteAudio = document.createElement("audio");
+      session.remoteAudio.autoplay = true;
+      session.remoteAudio.playsInline = true;
+      session.remoteAudio.setAttribute("aria-hidden", "true");
+      session.remoteAudio.style.display = "none";
+      document.body.append(session.remoteAudio);
+      session.peerConnection.ontrack = (event) => {
+        session.remoteAudio.srcObject = event.streams[0];
+        void session.remoteAudio.play().catch(() => {});
+      };
+      for (const track of session.microphone.getTracks()) {
+        session.peerConnection.addTrack(track, session.microphone);
+      }
+      session.dataChannel = session.peerConnection.createDataChannel("oai-events");
+      session.dataChannel.onmessage = (event) => {
+        try {
+          handleLiveEvent(session, JSON.parse(event.data));
+        } catch {
+          if (canWork(session)) finishVoice(session, "GPT-Live sent an invalid event.");
+        }
+      };
+      session.dataChannel.onclose = () => {
+        session.resolveLiveClosed?.();
+        if (!session.liveStarted) {
+          session.rejectLiveStarted?.(new Error("GPT-Live data channel closed before starting."));
+        } else if (canWork(session)) {
+          finishVoice(session, "GPT-Live connection closed.");
+        }
+      };
+      session.dataChannel.onerror = () => {
+        const error = new Error("GPT-Live data channel failed.");
+        session.rejectLiveStarted?.(error);
+        if (canWork(session) && session.liveStarted) finishVoice(session, error.message);
+      };
+      session.peerConnection.onconnectionstatechange = () => {
+        if (session.peerConnection.connectionState === "failed") {
+          session.rejectLiveStarted?.(new Error("GPT-Live WebRTC connection failed."));
+          if (canWork(session) && session.liveStarted) {
+            finishVoice(session, "GPT-Live WebRTC connection failed.");
+          }
+        }
+      };
+      const offer = await session.peerConnection.createOffer();
+      await session.peerConnection.setLocalDescription(offer);
+      await waitForIceGathering(session.peerConnection);
+      if (!canWork(session)) {
+        releaseLiveConnection(session);
+        return;
+      }
+      if (!session.peerConnection.localDescription?.sdp) {
+        throw new Error("WebRTC did not produce an SDP offer.");
+      }
+      const answer = await post("/api/session/voice/liveSession", {
+        sdp: session.peerConnection.localDescription.sdp,
+      });
+      if (!canWork(session)) {
+        releaseLiveConnection(session);
+        return;
+      }
+      await session.peerConnection.setRemoteDescription({
+        type: "answer",
+        sdp: answer.sdp,
+      });
+      if (!canWork(session)) {
+        releaseLiveConnection(session);
+        return;
+      }
+      await waitForLiveStarted(session);
+      if (canWork(session)) {
+        button.disabled = false;
+        setStatus("Listening with GPT-Live…");
+      } else {
+        closeLiveConnection(session);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "GPT-Live connection failed.";
+      const microphone = session.microphone;
+      const shouldFallback = allowFallback && voiceCapabilities.available && microphone;
+      if (isActive(session) && shouldFallback) {
+        session.closed = true;
+        session.closing = true;
+        releaseLiveConnection(session, false);
+        activeSession = null;
+        button.disabled = false;
+        button.setAttribute("aria-pressed", "false");
+        setStatus(`GPT-Live unavailable; switching to local speech. ${message}`);
+        await startLocalVoice(microphone);
+      } else if (isActive(session)) {
+        finishVoice(session, `GPT-Live failed: ${message}`);
+      } else {
+        releaseLiveConnection(session);
+      }
+    }
+  }
+
+  async function startLocalVoice(initialStream = null) {
+    if (!window.XedocVoiceComposer?.read()) {
+      stopMicrophone(initialStream);
+      setStatus("Connect to the session before starting voice.");
+      return;
+    }
     if (!AudioContext || !navigator.mediaDevices?.getUserMedia) {
+      stopMicrophone(initialStream);
       setStatus("Audio capture is unavailable in this browser.");
       return;
     }
     const session = {
+      provider: "local",
       audioContext: null,
       microphone: null,
       source: null,
@@ -380,6 +885,12 @@
       preRollMs: 0,
       recordingMs: 0,
       silenceMs: 0,
+      lastSpeechMs: 0,
+      lastTranscriptionMs: 0,
+      lastEouMs: 0,
+      transcriptionInFlight: null,
+      eouInFlight: null,
+      utterance: 0,
       speechStarted: false,
       busy: false,
       captureStarting: false,
@@ -391,10 +902,13 @@
     button.setAttribute("aria-pressed", "true");
     button.setAttribute("aria-label", "Stop voice conversation");
     button.title = "Stop voice conversation";
+    updateProviderMenu();
     setStatus("Requesting microphone…");
-    let microphoneRequest;
+    let microphoneRequest = initialStream
+      ? Promise.resolve(initialStream)
+      : null;
     try {
-      microphoneRequest = navigator.mediaDevices.getUserMedia({
+      microphoneRequest ||= navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
           echoCancellation: true,
@@ -414,9 +928,25 @@
     }
   }
 
+  async function startVoice() {
+    if (!window.XedocVoiceComposer?.read()) {
+      setStatus("Connect to the session before starting voice.");
+      return;
+    }
+    const provider = resolvedProvider();
+    if (!providerAvailable(provider)) {
+      updateProviderMenu();
+      const bounds = button.getBoundingClientRect();
+      positionMenu(bounds.right, bounds.top - 8, true, true);
+      return;
+    }
+    if (provider === "live") await startLiveVoice(selectedProvider === "auto");
+    else await startLocalVoice();
+  }
+
   button.addEventListener("click", () => {
     if (activeSession) stopVoice(activeSession);
-    else if (voiceAvailable) {
+    else if (canStartVoice()) {
       closeMenu();
       void startVoice();
     } else if (menu.hidden) {
@@ -426,34 +956,29 @@
       closeMenu();
     }
   });
-  optionsButton.addEventListener("click", () => {
-    if (menu.hidden) {
-      const bounds = optionsButton.getBoundingClientRect();
-      positionMenu(bounds.right, bounds.top - 8, true, true);
-    } else {
-      closeMenu();
-    }
-  });
-  optionsButton.addEventListener("contextmenu", (event) => {
-    event.preventDefault();
-    positionMenu(event.clientX, event.clientY);
-  });
   button.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     positionMenu(event.clientX, event.clientY);
   });
-  backend.addEventListener("click", () => {
-    if (!voiceAvailable) return;
-    backend.setAttribute("aria-checked", "true");
-    setStatus("Local speech is selected; this session’s Xedoc model handles reasoning.");
-    closeMenu();
-  });
+  for (const [provider, providerButton] of Object.entries(providerButtons)) {
+    providerButton.addEventListener("click", () => {
+      if (activeSession) return;
+      selectedProvider = provider;
+      try { localStorage.setItem("xedoc-voice-provider", provider); } catch {}
+      updateProviderMenu();
+      button.title = canStartVoice() ? "Start voice conversation" : "Voice unavailable — show details";
+      button.setAttribute("aria-label", button.title);
+      closeMenu();
+    });
+  }
   document.addEventListener("pointerdown", (event) => {
-    if (!menu.hidden && !menu.contains(event.target)
-        && event.target !== optionsButton && event.target !== button) closeMenu();
+    if (!menu.hidden && !menu.contains(event.target) && event.target !== button) closeMenu();
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") closeMenu();
+  });
+  window.addEventListener("xedoc-composer-submit", () => {
+    if (activeSession) stopVoice(activeSession);
   });
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent || event.origin !== location.origin

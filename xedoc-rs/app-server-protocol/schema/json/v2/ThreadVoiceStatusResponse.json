@@ -4,6 +4,15 @@
     "available": {
       "type": "boolean"
     },
+    "liveAvailable": {
+      "type": "boolean"
+    },
+    "liveUnavailableReason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "unavailableReason": {
       "type": [
         "string",
@@ -12,7 +21,8 @@
     }
   },
   "required": [
-    "available"
+    "available",
+    "liveAvailable"
   ],
   "title": "ThreadVoiceStatusResponse",
   "type": "object"

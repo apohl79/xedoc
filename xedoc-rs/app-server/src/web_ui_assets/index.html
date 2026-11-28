@@ -49,13 +49,12 @@
               <button id="model" type="button" aria-haspopup="menu" aria-expanded="false" title="Change model"></button>
               <button id="effort" type="button" aria-haspopup="menu" aria-expanded="false" title="Change reasoning effort"></button>
             </div>
-            <button id="voice" type="button" aria-label="Start voice conversation" aria-pressed="false" title="Start voice conversation" hidden>
+            <button id="voice" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Start voice conversation" aria-pressed="false" title="Start voice conversation" hidden>
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <rect x="9" y="2" width="6" height="12" rx="3"></rect>
                 <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"></path>
               </svg>
             </button>
-            <button id="voice-options" type="button" aria-label="Voice backend options" aria-haspopup="menu" aria-expanded="false" title="Voice backend options" hidden>⋯</button>
             <button id="send" type="button" aria-label="Send message" title="Send message" disabled>↑</button>
           </div>
         </div>
@@ -63,10 +62,16 @@
       </section>
     </main>
     <div id="menu" role="menu" hidden></div>
-    <div id="voice-menu" role="menu" aria-label="Voice backend" hidden>
-      <button id="voice-backend" type="button" role="menuitemradio" aria-checked="false">Local Whisper + Piper</button>
+    <div id="voice-menu" role="menu" aria-label="Voice settings" hidden>
+      <div class="voice-menu-heading">Voice provider</div>
+      <button id="voice-provider-auto" type="button" role="menuitemradio" aria-checked="true">Automatic (GPT-Live when available)</button>
+      <button id="voice-provider-live" type="button" role="menuitemradio" aria-checked="false">GPT-Live</button>
+      <button id="voice-provider-local" type="button" role="menuitemradio" aria-checked="false">Local STT/TTS</button>
+      <label class="voice-menu-note" for="voice-confidence">Local end-of-turn confidence
+        <input id="voice-confidence" type="number" min="1" max="100" step="1" value="80" inputmode="numeric" aria-label="End-of-turn confidence percent">%
+      </label>
       <div id="voice-status" class="voice-menu-note" role="status" aria-live="polite"></div>
-      <div id="voice-backend-note" class="voice-menu-note">Speech runs on the host; models download on first use.</div>
+      <div id="voice-backend-note" class="voice-menu-note">GPT-Live needs a host OpenAI API key. Local speech models run on the host.</div>
     </div>
     <button id="quote-selection" type="button" hidden>❞ Quote</button>
     <div id="notice" role="alert" hidden></div>

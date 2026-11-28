@@ -1281,9 +1281,19 @@ impl MessageProcessor {
                 .status(params)
                 .await
                 .map(|response| Some(response.into())),
+            ClientRequest::ThreadVoiceLiveSession { params, .. } => self
+                .voice_processor
+                .live_session(params)
+                .await
+                .map(|response| Some(response.into())),
             ClientRequest::ThreadVoiceTranscribe { params, .. } => self
                 .voice_processor
                 .transcribe(params)
+                .await
+                .map(|response| Some(response.into())),
+            ClientRequest::ThreadVoiceEndOfUtterance { params, .. } => self
+                .voice_processor
+                .end_of_utterance(params)
                 .await
                 .map(|response| Some(response.into())),
             ClientRequest::ThreadVoiceSynthesize { params, .. } => self

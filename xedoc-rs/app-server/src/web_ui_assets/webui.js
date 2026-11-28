@@ -512,10 +512,25 @@
   }
 
   function submit() {
+    window.dispatchEvent(new Event("xedoc-composer-submit"));
     submitPending = true;
     dirty = editorText() !== composerState?.text;
     flushDraft();
   }
+
+  window.XedocVoiceComposer = {
+    read() {
+      return ready && composerState && !composerState.dialog && !submitPending
+        ? { text: editorText(), threadId: activeThread } : null;
+    },
+    replace(previous, text, threadId) {
+      if (!this.read() || activeThread !== threadId || editorText() !== previous) return false;
+      renderEditor(text, document.activeElement === input ? [text.length, text.length] : null);
+      dirty = true;
+      flushDraft();
+      return true;
+    },
+  };
 
   function openMenu(kind, { refresh = true } = {}) {
     if (!ready || !composerState) return;
@@ -625,6 +640,7 @@
     }
     revision = Math.max(revision, state.ackRevision || 0);
     if (threadChanged) {
+      window.dispatchEvent(new Event("xedoc-composer-submit"));
       promptNavigation = null;
       document.querySelector(".prompt-history-search")?.close();
       inFlight = null;

@@ -7136,6 +7136,44 @@
       ],
       "type": "object"
     },
+    "ThreadVoiceEndOfUtteranceParams": {
+      "properties": {
+        "audioBase64": {
+          "type": "string"
+        },
+        "confidenceThreshold": {
+          "description": "Completion probability required to end the turn; defaults to 0.8.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "audioBase64",
+        "threadId"
+      ],
+      "type": "object"
+    },
+    "ThreadVoiceLiveSessionParams": {
+      "properties": {
+        "sdp": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sdp",
+        "threadId"
+      ],
+      "type": "object"
+    },
     "ThreadVoiceStatusParams": {
       "properties": {
         "threadId": {
@@ -8526,6 +8564,30 @@
         },
         "method": {
           "enum": [
+            "thread/voice/liveSession"
+          ],
+          "title": "Thread/voice/liveSessionRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/ThreadVoiceLiveSessionParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Thread/voice/liveSessionRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "method": {
+          "enum": [
             "thread/voice/transcribe"
           ],
           "title": "Thread/voice/transcribeRequestMethod",
@@ -8541,6 +8603,30 @@
         "params"
       ],
       "title": "Thread/voice/transcribeRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "method": {
+          "enum": [
+            "thread/voice/endOfUtterance"
+          ],
+          "title": "Thread/voice/endOfUtteranceRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/ThreadVoiceEndOfUtteranceParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Thread/voice/endOfUtteranceRequest",
       "type": "object"
     },
     {

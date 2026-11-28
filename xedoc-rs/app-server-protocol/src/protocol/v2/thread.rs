@@ -861,6 +861,23 @@ pub struct ThreadVoiceStatusParams {
 pub struct ThreadVoiceStatusResponse {
     pub available: bool,
     pub unavailable_reason: Option<String>,
+    pub live_available: bool,
+    pub live_unavailable_reason: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadVoiceLiveSessionParams {
+    pub thread_id: String,
+    pub sdp: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadVoiceLiveSessionResponse {
+    pub sdp: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
@@ -877,6 +894,25 @@ pub struct ThreadVoiceTranscribeParams {
 #[ts(export_to = "v2/")]
 pub struct ThreadVoiceTranscribeResponse {
     pub text: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadVoiceEndOfUtteranceParams {
+    pub thread_id: String,
+    pub audio_base64: String,
+    /// Completion probability required to end the turn; defaults to 0.8.
+    #[ts(optional = nullable)]
+    pub confidence_threshold: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadVoiceEndOfUtteranceResponse {
+    pub probability: f64,
+    pub end_of_utterance: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
