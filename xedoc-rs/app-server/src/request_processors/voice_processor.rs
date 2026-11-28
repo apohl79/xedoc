@@ -203,7 +203,11 @@ impl VoiceRequestProcessor {
             .worker_request(serde_json::json!({
                 "action": "transcribe",
                 "audioBase64": params.audio_base64,
-                "locale": normalize_locale(&params.locale),
+                "locale": if params.locale.is_empty() || params.locale.eq_ignore_ascii_case("auto") {
+                    "auto"
+                } else {
+                    normalize_locale(&params.locale)
+                },
             }))
             .await?;
         let text = response
@@ -212,6 +216,10 @@ impl VoiceRequestProcessor {
             .ok_or_else(|| internal_error("local speech recognition returned invalid text"))?;
         Ok(ThreadVoiceTranscribeResponse {
             text: text.to_string(),
+            language: response
+                .get("language")
+                .and_then(JsonValue::as_str)
+                .map(str::to_string),
         })
     }
 

@@ -886,6 +886,7 @@ pub struct ThreadVoiceLiveSessionResponse {
 pub struct ThreadVoiceTranscribeParams {
     pub thread_id: String,
     pub audio_base64: String,
+    /// Use "auto" or an empty string to detect the spoken language.
     pub locale: String,
 }
 
@@ -894,6 +895,8 @@ pub struct ThreadVoiceTranscribeParams {
 #[ts(export_to = "v2/")]
 pub struct ThreadVoiceTranscribeResponse {
     pub text: String,
+    /// Recognized language code, when provided by the local speech runtime.
+    pub language: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]

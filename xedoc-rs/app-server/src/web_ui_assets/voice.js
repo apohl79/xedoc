@@ -8,11 +8,17 @@
     live: document.getElementById("voice-provider-live"),
     local: document.getElementById("voice-provider-local"),
   };
+  const languageButtons = {
+    auto: document.getElementById("voice-language-auto"),
+    en: document.getElementById("voice-language-en"),
+    de: document.getElementById("voice-language-de"),
+  };
   const backendNote = document.getElementById("voice-backend-note");
   const status = document.getElementById("voice-status");
   const confidence = document.getElementById("voice-confidence");
   const sessionMatch = location.pathname.match(/^\/session-ui\/([^/]+)(?:\/|$)/);
   if (!button || !menu || Object.values(providerButtons).some((item) => !item)
+      || Object.values(languageButtons).some((item) => !item)
       || !backendNote || !status || !confidence || !sessionMatch) return;
 
   const guiToken = sessionMatch[1];
@@ -31,6 +37,11 @@
     liveUnavailableReason: "Voice availability could not be checked.",
   };
   let selectedProvider = "auto";
+  let selectedLanguage = "auto";
+  try {
+    const saved = localStorage.getItem("xedoc-voice-language");
+    if (Object.hasOwn(languageButtons, saved)) selectedLanguage = saved;
+  } catch {}
   try {
     const saved = localStorage.getItem("xedoc-voice-provider");
     if (Object.hasOwn(providerButtons, saved)) selectedProvider = saved;
@@ -73,6 +84,10 @@
   }
 
   function updateProviderMenu() {
+    for (const [language, languageButton] of Object.entries(languageButtons)) {
+      languageButton.setAttribute("aria-checked", selectedLanguage === language ? "true" : "false");
+      languageButton.disabled = Boolean(activeSession);
+    }
     for (const [provider, providerButton] of Object.entries(providerButtons)) {
       providerButton.setAttribute("aria-checked", selectedProvider === provider ? "true" : "false");
       providerButton.disabled = Boolean(activeSession);
@@ -349,7 +364,9 @@
   }
 
   async function speakResponse(session, text) {
-    const locale = navigator.language || "en-US";
+    const locale = session.language === "auto"
+      ? session.detectedLanguage || (navigator.language?.toLowerCase().startsWith("de") ? "de" : "en")
+      : session.language;
     const chunks = splitSynthesisText(text);
     for (const chunk of chunks) {
       if (!canWork(session)) return;
@@ -373,9 +390,12 @@
 
   async function transcribeSnapshot(session, audioBase64) {
     const result = await post("/api/session/voice/transcribe", {
-      audioBase64, locale: navigator.language || "en-US",
+      audioBase64, locale: session.language,
     });
-    if (canWork(session)) updateTranscript(session, result.text || "");
+    if (canWork(session)) {
+      session.detectedLanguage = ["en", "de"].includes(result.language) ? result.language : null;
+      updateTranscript(session, result.text || "");
+    }
     return result.text || "";
   }
 
@@ -874,6 +894,8 @@
     }
     const session = {
       provider: "local",
+      language: selectedLanguage,
+      detectedLanguage: null,
       audioContext: null,
       microphone: null,
       source: null,
@@ -968,6 +990,15 @@
       updateProviderMenu();
       button.title = canStartVoice() ? "Start voice conversation" : "Voice unavailable — show details";
       button.setAttribute("aria-label", button.title);
+      closeMenu();
+    });
+  }
+  for (const [language, languageButton] of Object.entries(languageButtons)) {
+    languageButton.addEventListener("click", () => {
+      if (activeSession) return;
+      selectedLanguage = language;
+      try { localStorage.setItem("xedoc-voice-language", language); } catch {}
+      updateProviderMenu();
       closeMenu();
     });
   }

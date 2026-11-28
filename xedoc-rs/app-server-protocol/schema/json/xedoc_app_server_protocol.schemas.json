@@ -23856,6 +23856,7 @@
             "type": "string"
           },
           "locale": {
+            "description": "Use \"auto\" or an empty string to detect the spoken language.",
             "type": "string"
           },
           "threadId": {
@@ -23873,6 +23874,13 @@
       "ThreadVoiceTranscribeResponse": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
+          "language": {
+            "description": "Recognized language code, when provided by the local speech runtime.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "text": {
             "type": "string"
           }

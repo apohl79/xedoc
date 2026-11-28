@@ -178,19 +178,23 @@ def main():
                         audio.setsampwidth(2)
                         audio.setframerate(16000)
                         audio.writeframes(resampled)
-                    result = request(
-                        "thread/voice/transcribe",
-                        {
-                            **params,
-                            "locale": locale,
-                            "audioBase64": base64.b64encode(output.getvalue()).decode(),
-                        },
-                    )
-                    assert expected in result["text"].lower(), result
-                    print(
-                        f"PASS: {locale} synthesis → transcription: {result['text']}",
-                        flush=True,
-                    )
+                    for recognition_locale in (locale, "auto", ""):
+                        result = request(
+                            "thread/voice/transcribe",
+                            {
+                                **params,
+                                "locale": recognition_locale,
+                                "audioBase64": base64.b64encode(
+                                    output.getvalue()
+                                ).decode(),
+                            },
+                        )
+                        assert expected in result["text"].lower(), result
+                        assert result["language"] == locale, result
+                        print(
+                            f"PASS: {locale} synthesis → {recognition_locale!r} transcription: {result}",
+                            flush=True,
+                        )
                     if locale == "en":
                         eou_params = {
                             **params,

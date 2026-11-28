@@ -5,6 +5,7 @@
       "type": "string"
     },
     "locale": {
+      "description": "Use \"auto\" or an empty string to detect the spoken language.",
       "type": "string"
     },
     "threadId": {

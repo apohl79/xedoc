@@ -67,6 +67,12 @@
       <button id="voice-provider-auto" type="button" role="menuitemradio" aria-checked="true">Automatic (GPT-Live when available)</button>
       <button id="voice-provider-live" type="button" role="menuitemradio" aria-checked="false">GPT-Live</button>
       <button id="voice-provider-local" type="button" role="menuitemradio" aria-checked="false">Local STT/TTS</button>
+      <div role="group" aria-label="Local speech language">
+        <div class="voice-menu-heading">Local speech language</div>
+        <button id="voice-language-auto" type="button" role="menuitemradio" aria-checked="true">Auto (detect from speech)</button>
+        <button id="voice-language-en" type="button" role="menuitemradio" aria-checked="false">English</button>
+        <button id="voice-language-de" type="button" role="menuitemradio" aria-checked="false">Deutsch</button>
+      </div>
       <label class="voice-menu-note" for="voice-confidence">Local end-of-turn confidence
         <input id="voice-confidence" type="number" min="1" max="100" step="1" value="80" inputmode="numeric" aria-label="End-of-turn confidence percent">%
       </label>

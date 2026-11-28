@@ -224,7 +224,8 @@ def read_input_audio(encoded: str):
 
 
 def transcribe(request: dict, cache: Path, recognizers: dict):
-    language = "de" if str(request.get("locale", "")).lower().startswith("de") else "en"
+    locale = str(request.get("locale", "")).lower()
+    language = "" if locale in ("", "auto") else "de" if locale.startswith("de") else "en"
     manifest = model_directory(cache, WHISPER)
     recognizer = recognizers.get(language)
     if recognizer is None:
@@ -243,7 +244,7 @@ def transcribe(request: dict, cache: Path, recognizers: dict):
     stream.accept_waveform(16000, read_input_audio(request["audioBase64"]))
     recognizer.decode_stream(stream)
     text = stream.result.text.strip()
-    return {"text": text[:16000]}
+    return {"text": text[:16000], "language": stream.result.lang}
 
 
 def smart_turn_features(samples):
