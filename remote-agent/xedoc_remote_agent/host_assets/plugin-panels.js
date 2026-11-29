@@ -278,6 +278,7 @@ window.XedocPluginPanels = class {
     const address = document.createElement("input");
     address.setAttribute("aria-label", "Website address");
     address.value = url;
+    address.addEventListener("click", () => address.select());
     toolbar.append(address);
     if (/\bElectron\//.test(navigator.userAgent)) button("Open 1Password", "1P", "onepassword");
     toolbar.addEventListener("submit", (event) => {
