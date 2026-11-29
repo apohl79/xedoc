@@ -62,7 +62,6 @@ window.XedocBrowserAutomation = class {
     const { action, arguments: args } = command;
     if (action === "open") {
       const presentation = args.presentation || "foreground";
-      if (presentation === "foreground") await this.sessions.reveal(context);
       this.panels.sync();
       return { panelId: this.panels.openWebsite(args.url, true, { key: contextKey, presentation }) };
     }
@@ -71,7 +70,6 @@ window.XedocBrowserAutomation = class {
     }
     if (action === "set_presentation") {
       this.panels.getWebsite(args.panelId, contextKey);
-      if (args.presentation === "foreground") await this.sessions.reveal(context);
       this.panels.sync();
       return this.panels.setWebsitePresentation(args.panelId, args.presentation, contextKey);
     }

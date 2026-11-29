@@ -23,7 +23,7 @@ use xedoc_protocol::dynamic_tools::DynamicToolNamespaceSpec;
 const ACTIONS: &[(&str, &str)] = &[
     (
         "open",
-        "Open an HTTP(S) website in a new native session panel. presentation defaults to foreground; background opens without selecting this session or showing a panel. Returns panelId.",
+        "Open an HTTP(S) website in a new native session panel without selecting its session or focusing the app window. presentation defaults to foreground, which shows the panel only while its session is selected; background keeps it hidden. Returns panelId.",
     ),
     (
         "list",
@@ -31,7 +31,7 @@ const ACTIONS: &[(&str, &str)] = &[
     ),
     (
         "set_presentation",
-        "Move a website panel to foreground or background without reloading. Foreground selects its owning session and shows the panel for human handoff; background hides it while automation continues.",
+        "Move a website panel to foreground or background without reloading, selecting its session, or focusing the app window. Foreground shows the panel only while its owning session is selected; background hides it while automation continues.",
     ),
     (
         "extensions",
@@ -150,7 +150,7 @@ pub(crate) fn augment(
             property("url", json!({"type": "string", "maxLength": 16384}), /*mandatory*/ true);
         }
         if matches!(*action, "open" | "set_presentation") {
-            property("presentation", json!({"type": "string", "enum": ["foreground", "background"], "description": "Foreground selects this session and shows the panel; background keeps the page automatable without showing it. Default foreground when opening."}), *action == "set_presentation");
+            property("presentation", json!({"type": "string", "enum": ["foreground", "background"], "description": "Foreground shows the panel only while its session is selected; background keeps it hidden and automatable. Neither selects the session nor focuses the app window. Default foreground when opening."}), *action == "set_presentation");
         }
         if matches!(*action, "click" | "fill" | "select" | "scroll" | "snapshot" | "inspect" | "focus" | "wait_for") {
             property("selector", json!({"type": "string", "maxLength": 4096, "description": "CSS selector. Separate open shadow-root boundaries with ' >>> '."}), matches!(*action, "click" | "fill" | "select" | "inspect" | "focus"));

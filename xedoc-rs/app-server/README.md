@@ -1707,13 +1707,14 @@ text results are capped at 8 KiB. Observation starts explicitly with `observe`,
 is document-scoped, and retains at most 50 events per kind. Response body prefixes
 are opt-in and capped at 2,048 characters.
 
-`open` accepts `presentation: "background"` to create a page without selecting
-its session or showing a panel; its backward-compatible default is `"foreground"`.
+`open` accepts `presentation: "background"` to create a page without showing a
+panel; its default is `"foreground"`.
 `set_presentation` takes `panelId` and `"foreground"` or `"background"` to move
-an existing page without reloading. Foreground selects the owning session and
-shows its panel so a user can take over; background hides it without stopping
-automation. `list` includes each panel's `presentation` and current `visible`
-state.
+an existing page without reloading. Neither action selects the owning session
+or focuses the app window. Foreground selects the panel within its session and
+shows it only while that session is selected; background hides it without
+stopping automation. `list` includes each panel's `presentation` and current
+`visible` state.
 
 The native GUI polls browser commands for all its open sessions through one
 `POST /api/browser/poll` request. Legacy single-session fields remain supported;
