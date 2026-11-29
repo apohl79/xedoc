@@ -796,7 +796,7 @@
     }
     for (const node of nodes) {
       if (!node.data.includes("->") && !node.data.includes("=>")
-          || node.parentElement.closest("code, pre, a, .editor-code, .editor-reference, .history-arrow, .prompt-markdown")) continue;
+          || node.parentElement.closest("code, pre, a, .editor-code, .editor-reference, .history-arrow, .history-math, .prompt-markdown")) continue;
       const fragment = document.createDocumentFragment();
       const arrowOrUrl = /[a-z][a-z\d+.-]*:\/\/[^\s<>"'`]+|->|=>/gi;
       let offset = 0;
@@ -888,7 +888,7 @@
         const textNodes = [];
         while (textWalker.nextNode()) {
           const node = textWalker.currentNode;
-          if (!node.parentElement.closest("code, pre, a, .editor-reference")
+          if (!node.parentElement.closest("code, pre, a, .editor-reference, .history-math")
               && (referencePattern.test(node.data) || webUrlPattern.test(node.data))) {
             textNodes.push(node);
           }
@@ -939,6 +939,7 @@
           node.replaceWith(replacement);
         }
         decorateProseArrows(fragment);
+        window.XedocMath.render(fragment);
         stored.chunks.set(cell.rowStart, {
           html: cell.html, end: cell.rowEnd, element: fragment,
         });
@@ -1230,6 +1231,7 @@
     const toolSummaryHtml = frame.toolSummary || "";
     if (toolSummary.innerHTML !== toolSummaryHtml) toolSummary.innerHTML = toolSummaryHtml;
     decorateProseArrows(active);
+    window.XedocMath.render(active);
     history.append(active, toolSummary);
     for (const anchor of history.querySelectorAll("a[data-xedoc-target]")) {
       const parsed = window.XedocPromptMarkdown.protocolUrl(anchor.dataset.xedocTarget);

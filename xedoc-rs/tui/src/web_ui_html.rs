@@ -1,6 +1,7 @@
 //! Browser-flowing transcript content and escaped terminal overlays.
 
 mod info;
+mod math;
 
 use std::fmt::Write;
 
@@ -417,6 +418,7 @@ fn markdown_html(source: &str) -> String {
     let mut closing = Vec::new();
     let source = crate::web_ui_citations::normalize_file_citations(source);
     let source = normalize_blockquote_continuations(&source);
+    let (source, formulas) = math::extract(&source);
     let mut blockquote_depth = 0;
     let mut suppress_next_block_margin = false;
     let mut image_budget = 512 * 1024;
@@ -427,6 +429,20 @@ fn markdown_html(source: &str) -> String {
     );
     while let Some(event) = events.next() {
         match event {
+            Event::Start(Tag::Image { dest_url, .. })
+                if formulas.contains_key(dest_url.as_ref()) =>
+            {
+                let (display, formula) = &formulas[dest_url.as_ref()];
+                let mode = if *display { "display" } else { "inline" };
+                let _ = write!(html, "<span class=\"history-math\" data-math=\"{mode}\">");
+                escape_html(&mut html, formula);
+                html.push_str("</span>");
+                for event in events.by_ref() {
+                    if matches!(event, Event::End(pulldown_cmark::TagEnd::Image)) {
+                        break;
+                    }
+                }
+            }
             Event::Start(Tag::Image { dest_url, .. }) => {
                 let mut alt = String::new();
                 let mut depth = 1;

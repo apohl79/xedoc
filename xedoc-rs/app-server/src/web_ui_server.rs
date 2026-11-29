@@ -431,6 +431,10 @@ async fn aile_font() -> Response {
 async fn script() -> Response {
     asset(
         concat!(
+            include_str!("web_ui_assets/katex.min.js"),
+            "\n",
+            include_str!("web_ui_assets/math.js"),
+            "\n",
             include_str!("web_ui_assets/question.js"),
             "\n",
             include_str!("web_ui_assets/prompt-markdown.js"),
