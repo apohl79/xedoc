@@ -235,8 +235,13 @@ impl CatalogRequestProcessor {
         } = params;
         let models_manager = thread_manager.get_models_manager();
         if cursor.is_none() {
+            // The models refresh worker keeps the cache fresh in the background; forcing an
+            // online fetch here blocks TUI startup on a sequential round trip to every provider.
             models_manager
-                .list_models(RefreshStrategy::Online, http_client_factory.clone())
+                .list_models(
+                    RefreshStrategy::OnlineIfUncached,
+                    http_client_factory.clone(),
+                )
                 .await;
         }
         let models = supported_models(

@@ -51,7 +51,6 @@ use xedoc_login::default_client::originator;
 use xedoc_model_provider::configured_provider_has_credentials;
 use xedoc_model_provider::create_model_provider;
 use xedoc_model_provider::create_model_provider_for_configured_id;
-use xedoc_model_provider_info::LMSTUDIO_OSS_PROVIDER_ID;
 use xedoc_model_provider_info::ModelProviderInfo;
 use xedoc_model_provider_info::OLLAMA_OSS_PROVIDER_ID;
 use xedoc_model_provider_info::OPENAI_PROVIDER_ID;
@@ -418,7 +417,6 @@ fn model_provider_is_always_enabled(
 ) -> bool {
     (provider_id == active_provider_id && provider_id != OLLAMA_OSS_PROVIDER_ID)
         || provider_id == OPENAI_PROVIDER_ID
-        || provider_id == LMSTUDIO_OSS_PROVIDER_ID
         || configured_provider_ids.contains(provider_id)
 }
 
