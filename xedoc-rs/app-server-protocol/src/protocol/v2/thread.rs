@@ -863,6 +863,24 @@ pub struct ThreadVoiceStatusResponse {
     pub unavailable_reason: Option<String>,
     pub live_available: bool,
     pub live_unavailable_reason: Option<String>,
+    pub voices: Vec<ThreadVoice>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadVoice {
+    pub id: String,
+    pub name: String,
+    pub provider: ThreadVoiceProvider,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase", export_to = "v2/")]
+pub enum ThreadVoiceProvider {
+    Local,
+    Live,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
@@ -871,6 +889,8 @@ pub struct ThreadVoiceStatusResponse {
 pub struct ThreadVoiceLiveSessionParams {
     pub thread_id: String,
     pub sdp: String,
+    #[ts(optional = nullable)]
+    pub voice: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
@@ -905,7 +925,7 @@ pub struct ThreadVoiceTranscribeResponse {
 pub struct ThreadVoiceEndOfUtteranceParams {
     pub thread_id: String,
     pub audio_base64: String,
-    /// Completion probability required to end the turn; defaults to 0.8.
+    /// Completion probability required to end the turn; defaults to 0.95.
     #[ts(optional = nullable)]
     pub confidence_threshold: Option<f64>,
 }
@@ -925,6 +945,9 @@ pub struct ThreadVoiceSynthesizeParams {
     pub thread_id: String,
     pub text: String,
     pub locale: String,
+    /// Omit to choose the local voice from locale.
+    #[ts(optional = nullable)]
+    pub voice: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]

@@ -7142,7 +7142,7 @@
           "type": "string"
         },
         "confidenceThreshold": {
-          "description": "Completion probability required to end the turn; defaults to 0.8.",
+          "description": "Completion probability required to end the turn; defaults to 0.95.",
           "format": "double",
           "type": [
             "number",
@@ -7166,6 +7166,12 @@
         },
         "threadId": {
           "type": "string"
+        },
+        "voice": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -7195,6 +7201,13 @@
         },
         "threadId": {
           "type": "string"
+        },
+        "voice": {
+          "description": "Omit to choose the local voice from locale.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

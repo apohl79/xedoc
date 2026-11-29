@@ -16,16 +16,18 @@
   const backendNote = document.getElementById("voice-backend-note");
   const status = document.getElementById("voice-status");
   const confidence = document.getElementById("voice-confidence");
+  const segmentationTimeout = document.getElementById("voice-segmentation-timeout");
+  const voiceSelection = document.getElementById("voice-selection");
   const sessionMatch = location.pathname.match(/^\/session-ui\/([^/]+)(?:\/|$)/);
   if (!button || !menu || Object.values(providerButtons).some((item) => !item)
       || Object.values(languageButtons).some((item) => !item)
-      || !backendNote || !status || !confidence || !sessionMatch) return;
+      || !backendNote || !status || !confidence || !segmentationTimeout
+      || !voiceSelection || !sessionMatch) return;
 
   const guiToken = sessionMatch[1];
   const AudioContext = window.AudioContext || window.webkitAudioContext;
   const targetSampleRate = 16_000;
   const silenceThreshold = 0.018;
-  const minimumSilenceMs = 400;
   const maxRecordingDurationMs = 24_000;
   const maxSynthesisTextBytes = 1000;
   const encoder = new TextEncoder();
@@ -38,6 +40,24 @@
   };
   let selectedProvider = "auto";
   let selectedLanguage = "auto";
+  const selectedVoices = { local: "", live: "" };
+  for (const provider of Object.keys(selectedVoices)) {
+    try { selectedVoices[provider] = localStorage.getItem(`xedoc-voice-${provider}-voice`) || ""; } catch {}
+  }
+  voiceSelection.addEventListener("change", () => {
+    const provider = resolvedProvider();
+    selectedVoices[provider] = voiceSelection.value;
+    try { localStorage.setItem(`xedoc-voice-${provider}-voice`, voiceSelection.value); } catch {}
+  });
+  try {
+    const saved = Number(localStorage.getItem("xedoc-voice-segmentation-timeout"));
+    if (saved >= 0.1 && saved <= 10) segmentationTimeout.value = String(saved);
+  } catch {}
+  segmentationTimeout.addEventListener("change", () => {
+    segmentationTimeout.value = String(Math.max(0.1, Math.min(10,
+      Math.round((Number(segmentationTimeout.value) || 1) * 10) / 10)));
+    try { localStorage.setItem("xedoc-voice-segmentation-timeout", segmentationTimeout.value); } catch {}
+  });
   try {
     const saved = localStorage.getItem("xedoc-voice-language");
     if (Object.hasOwn(languageButtons, saved)) selectedLanguage = saved;
@@ -51,13 +71,18 @@
     if (saved >= 1 && saved <= 100) confidence.value = String(saved);
   } catch {}
   confidence.addEventListener("change", () => {
-    confidence.value = String(Math.max(1, Math.min(100, Math.round(Number(confidence.value) || 80))));
+    confidence.value = String(Math.max(1, Math.min(100, Math.round(Number(confidence.value) || 95))));
     try { localStorage.setItem("xedoc-voice-confidence", confidence.value); } catch {}
   });
 
   function confidenceThreshold() {
     const value = Number(confidence.value);
-    return (value >= 1 && value <= 100 ? value : 80) / 100;
+    return (value >= 1 && value <= 100 ? value : 95) / 100;
+  }
+
+  function segmentationTimeoutMs() {
+    const value = Number(segmentationTimeout.value);
+    return (value >= 0.1 && value <= 10 ? value : 1) * 1000;
   }
 
   button.hidden = false;
@@ -92,7 +117,20 @@
       providerButton.setAttribute("aria-checked", selectedProvider === provider ? "true" : "false");
       providerButton.disabled = Boolean(activeSession);
     }
-    const automaticProvider = resolvedProvider();
+    const automaticProvider = activeSession?.provider || resolvedProvider();
+    const voices = (voiceCapabilities.voices || []).filter((voice) =>
+      voice.provider === automaticProvider
+      && (voice.provider !== "live" || voiceCapabilities.liveAvailable));
+    voiceSelection.replaceChildren(new Option(!providerAvailable(automaticProvider)
+      ? "No voices available" : automaticProvider === "live"
+        ? "Default (Marin)" : "Automatic (speech language)", ""));
+    for (const voice of voices) voiceSelection.add(new Option(voice.name, voice.id));
+    voiceSelection.value = voices.some((voice) => voice.id === selectedVoices[automaticProvider])
+      ? selectedVoices[automaticProvider] : "";
+    selectedVoices[automaticProvider] = voiceSelection.value;
+    voiceSelection.disabled = Boolean(activeSession) || !providerAvailable(automaticProvider);
+    confidence.disabled = automaticProvider === "live";
+    segmentationTimeout.disabled = automaticProvider === "live";
     if (selectedProvider === "auto") {
       setStatus(providerAvailable(automaticProvider)
         ? `Automatic is using ${automaticProvider === "live" ? "GPT-Live" : "local speech"}.`
@@ -189,11 +227,12 @@
     ]).finally(() => releaseLiveConnection(session, false));
   }
 
-  async function post(path, body) {
+  async function post(path, body, signal) {
     const response = await fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ guiToken, ...body }),
+      signal,
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "Voice request failed");
@@ -319,6 +358,7 @@
   function finishVoice(session, message = "Voice conversation stopped") {
     if (session.closed) return;
     session.closed = true;
+    session.responseAbort?.abort();
     session.closing = false;
     if (session.provider === "live") closeLiveConnection(session);
     else stopCapture(session);
@@ -363,17 +403,20 @@
     if (session.playback === source) session.playback = null;
   }
 
-  async function speakResponse(session, text) {
+  function responseSpeech(session) {
     const locale = session.language === "auto"
       ? session.detectedLanguage || (navigator.language?.toLowerCase().startsWith("de") ? "de" : "en")
       : session.language;
-    const chunks = splitSynthesisText(text);
-    for (const chunk of chunks) {
-      if (!canWork(session)) return;
-      const result = await post("/api/session/voice/synthesize", { text: chunk, locale });
-      if (!canWork(session)) return;
-      await playAudio(session, result.audioBase64);
-    }
+    return window.XedocVoiceResponse.speechQueue({
+      active: () => canWork(session),
+      split: splitSynthesisText,
+      synthesize: async (text) => {
+        const result = await post("/api/session/voice/synthesize",
+          { text, locale, voice: session.voice || null }, session.responseAbort.signal);
+        return result.audioBase64;
+      },
+      play: (audio) => playAudio(session, audio),
+    });
   }
 
   function updateTranscript(session, text) {
@@ -417,7 +460,7 @@
       }).then((result) => {
         if (canWork(session) && !session.busy && session.utterance === utterance
             && result.probability >= confidenceThreshold()
-            && session.silenceMs >= minimumSilenceMs && session.lastSpeechMs <= capturedMs) {
+            && session.silenceMs >= segmentationTimeoutMs() && session.lastSpeechMs <= capturedMs) {
           void processUtterance(session);
         }
       }).catch((error) => {
@@ -453,11 +496,18 @@
         return;
       }
       setStatus("Xedoc is responding…");
-      const result = await post("/api/session/voice/turn", { transcript: submittedText });
-      submittedText = null;
-      if (!canWork(session)) return;
-      setStatus("Speaking Xedoc’s response…");
-      await speakResponse(session, result.text);
+      session.responseAbort = new AbortController();
+      const speech = responseSpeech(session);
+      await window.XedocVoiceResponse.stream({
+        guiToken, transcript: submittedText, signal: session.responseAbort.signal,
+        onAccepted: () => { submittedText = null; },
+        onText: (text) => {
+          if (!canWork(session)) return;
+          setStatus("Speaking Xedoc’s response…");
+          speech.append(text);
+        },
+      });
+      await speech.finish();
       if (canWork(session)) setStatus("Listening…");
     } catch (error) {
       if (!canWork(session)) return;
@@ -598,7 +648,7 @@
   }
 
   function splitLiveText(text) {
-    const characters = Array.from(text.trim());
+    const characters = Array.from(text);
     const chunks = [];
     let chunk = "";
     let chunkBytes = 0;
@@ -643,26 +693,30 @@
     session.processingDelegations = true;
     while (session.liveDelegations.length && canWork(session)) {
       const delegation = session.liveDelegations.shift();
+      let pendingText = "";
       try {
         setStatus("Xedoc is responding…");
-        const result = await post("/api/session/voice/turn", {
-          transcript: delegation.transcript,
+        session.responseAbort = new AbortController();
+        await window.XedocVoiceResponse.stream({
+          guiToken, transcript: delegation.transcript, signal: session.responseAbort.signal,
+          onAccepted: () => { delegation.accepted = true; },
+          onText: (text) => {
+            if (!canWork(session)) return;
+            pendingText += text;
+            if (!pendingText.trim()) return;
+            for (const chunk of splitLiveText(pendingText)) {
+              sendLiveEvent(session, "session.commentary.append", {
+                delegation_id: delegation.id, content: chunk,
+              });
+            }
+            pendingText = "";
+          },
         });
-        if (!canWork(session)) return;
-        if (typeof result.text !== "string" || !result.text.trim()) {
-          throw new Error("Xedoc returned no response.");
-        }
-        for (const chunk of splitLiveText(result.text)) {
-          sendLiveEvent(session, "session.commentary.append", {
-            delegation_id: delegation.id,
-            content: chunk,
-          });
-        }
         setStatus("Listening with GPT-Live…");
       } catch (error) {
         if (!canWork(session)) return;
         const currentDraft = window.XedocVoiceComposer.read();
-        if (currentDraft?.threadId === session.threadId && !currentDraft.text
+        if (!delegation.accepted && currentDraft?.threadId === session.threadId && !currentDraft.text
             && !session.liveTranscript) {
           window.XedocVoiceComposer.replace("", delegation.transcript, session.threadId);
         }
@@ -840,6 +894,7 @@
       }
       const answer = await post("/api/session/voice/liveSession", {
         sdp: session.peerConnection.localDescription.sdp,
+        voice: selectedVoices.live || null,
       });
       if (!canWork(session)) {
         releaseLiveConnection(session);
@@ -894,6 +949,7 @@
     }
     const session = {
       provider: "local",
+      voice: selectedVoices.local,
       language: selectedLanguage,
       detectedLanguage: null,
       audioContext: null,

@@ -23700,6 +23700,25 @@
         ],
         "type": "string"
       },
+      "ThreadVoice": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/definitions/v2/ThreadVoiceProvider"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "provider"
+        ],
+        "type": "object"
+      },
       "ThreadVoiceEndOfUtteranceParams": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
@@ -23707,7 +23726,7 @@
             "type": "string"
           },
           "confidenceThreshold": {
-            "description": "Completion probability required to end the turn; defaults to 0.8.",
+            "description": "Completion probability required to end the turn; defaults to 0.95.",
             "format": "double",
             "type": [
               "number",
@@ -23751,6 +23770,12 @@
           },
           "threadId": {
             "type": "string"
+          },
+          "voice": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -23772,6 +23797,13 @@
         ],
         "title": "ThreadVoiceLiveSessionResponse",
         "type": "object"
+      },
+      "ThreadVoiceProvider": {
+        "enum": [
+          "local",
+          "live"
+        ],
+        "type": "string"
       },
       "ThreadVoiceStatusParams": {
         "$schema": "http://json-schema.org/draft-07/schema#",
@@ -23806,11 +23838,18 @@
               "string",
               "null"
             ]
+          },
+          "voices": {
+            "items": {
+              "$ref": "#/definitions/v2/ThreadVoice"
+            },
+            "type": "array"
           }
         },
         "required": [
           "available",
-          "liveAvailable"
+          "liveAvailable",
+          "voices"
         ],
         "title": "ThreadVoiceStatusResponse",
         "type": "object"
@@ -23826,6 +23865,13 @@
           },
           "threadId": {
             "type": "string"
+          },
+          "voice": {
+            "description": "Omit to choose the local voice from locale.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

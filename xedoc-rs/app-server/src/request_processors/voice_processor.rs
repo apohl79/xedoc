@@ -107,6 +107,7 @@ impl VoiceRequestProcessor {
             live_unavailable_reason: (!live_available).then(|| {
                 "GPT-Live requires an OpenAI API key configured on the host; OAuth alone is not supported.".to_string()
             }),
+            voices: voice_catalog::voices(live_available),
         })
     }
 
@@ -116,6 +117,7 @@ impl VoiceRequestProcessor {
         params: ThreadVoiceLiveSessionParams,
     ) -> Result<ThreadVoiceLiveSessionResponse, JSONRPCErrorError> {
         self.ensure_thread(&params.thread_id).await?;
+        let voice = voice_catalog::live_voice(params.voice.as_deref())?;
         if params.sdp.len() > MAX_LIVE_SDP_BYTES || !params.sdp.trim_start().starts_with("v=0") {
             return Err(invalid_request(
                 "GPT-Live SDP offer is invalid or too large",
@@ -142,6 +144,7 @@ impl VoiceRequestProcessor {
         let request = serde_json::json!({
             "session": {
                 "model": "gpt-live-1.1",
+                "audio": { "output": { "voice": voice } },
                 "instructions": "You are Xedoc's voice interface. For every user turn, delegate the request to the Xedoc assistant and wait for its result before responding. Do not answer the user's request yourself. Speak concisely using the result returned by Xedoc.",
                 "delegation": { "type": "client", "acknowledgement_delay_ms": 800 },
             },
@@ -229,7 +232,7 @@ impl VoiceRequestProcessor {
         params: ThreadVoiceEndOfUtteranceParams,
     ) -> Result<ThreadVoiceEndOfUtteranceResponse, JSONRPCErrorError> {
         self.require_voice_available(&params.thread_id).await?;
-        let threshold = params.confidence_threshold.unwrap_or(0.8);
+        let threshold = params.confidence_threshold.unwrap_or(0.95);
         if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
             return Err(invalid_request(
                 "voice confidence threshold must be between 0 and 1",
@@ -264,6 +267,10 @@ impl VoiceRequestProcessor {
         params: ThreadVoiceSynthesizeParams,
     ) -> Result<ThreadVoiceSynthesizeResponse, JSONRPCErrorError> {
         self.require_voice_available(&params.thread_id).await?;
+        let locale = match params.voice.as_deref() {
+            Some(voice) => voice_catalog::local_voice_locale(voice)?,
+            None => normalize_locale(&params.locale),
+        };
         if params.text.trim().is_empty() || params.text.len() > MAX_TTS_TEXT_BYTES {
             return Err(invalid_request(
                 "speech text must contain 1–1200 UTF-8 bytes",
@@ -273,7 +280,7 @@ impl VoiceRequestProcessor {
             .worker_request(serde_json::json!({
                 "action": "synthesize",
                 "text": params.text,
-                "locale": normalize_locale(&params.locale),
+                "locale": locale,
             }))
             .await?;
         let audio_base64 = response

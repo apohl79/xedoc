@@ -1238,6 +1238,8 @@ class HostWorkspaces:
         project_name: str,
         thread_id: str,
         message: str,
+        *,
+        _request: Callable[[str, dict], dict] | None = None,
     ) -> dict:
         if (
             not isinstance(message, str)
@@ -1250,7 +1252,9 @@ class HostWorkspaces:
             if thread_id in self._closed_sessions.get(username, []):
                 raise BrokerError.not_found()
             self._thread_for_project(thread_id, project)
-            response = self._request(
+            if _request is not None:
+                _request("thread/resume", {"threadId": thread_id})
+            response = (_request or self._request)(
                 "turn/start",
                 {
                     "threadId": thread_id,
@@ -1367,9 +1371,10 @@ class HostWorkspaces:
             "unavailableReason": response.get("unavailableReason"),
             "liveAvailable": response.get("liveAvailable") is True,
             "liveUnavailableReason": response.get("liveUnavailableReason"),
+            "voices": response.get("voices", []),
         }
 
-    def live_voice_session(self, thread_id: str, sdp: Any) -> dict:
+    def live_voice_session(self, thread_id: str, sdp: Any, voice: Any = None) -> dict:
         if (
             not isinstance(sdp, str)
             or len(sdp.encode("utf-8")) > _VOICE_LIVE_SDP_LIMIT
@@ -1378,7 +1383,7 @@ class HostWorkspaces:
             raise BrokerError.invalid_request("GPT-Live SDP offer is invalid or too large")
         response = self._voice_request(
             "thread/voice/liveSession",
-            {"threadId": thread_id, "sdp": sdp},
+            {"threadId": thread_id, "sdp": sdp, "voice": voice},
         )
         answer = response.get("sdp")
         if (
@@ -1425,7 +1430,9 @@ class HostWorkspaces:
             },
         )
 
-    def synthesize_voice(self, thread_id: str, text: Any, locale: Any) -> dict:
+    def synthesize_voice(
+        self, thread_id: str, text: Any, locale: Any, voice: Any = None
+    ) -> dict:
         if (
             not isinstance(text, str)
             or not text.strip()
@@ -1438,7 +1445,7 @@ class HostWorkspaces:
             raise BrokerError.invalid_request("Voice locale is invalid")
         response = self._voice_request(
             "thread/voice/synthesize",
-            {"threadId": thread_id, "text": text, "locale": locale},
+            {"threadId": thread_id, "text": text, "locale": locale, "voice": voice},
         )
         audio_base64 = response.get("audioBase64")
         if (

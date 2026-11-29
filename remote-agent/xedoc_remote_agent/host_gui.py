@@ -41,6 +41,7 @@ from .host_pins import HostPins
 from .host_bridge_setup import bridge_setup
 from .host_hostname import host_hostname
 from .host_workspace import HostWorkspaces
+from .host_voice_stream import VoiceTurnStream, serve_voice_turn
 from .host_outside_projects import OTHER_WORKSPACE, outside_directory, session_inventory
 from .host_session_gui import HostSessionGuis, proxy_session_gui
 from .host_terminals import HostTerminals, serve_terminal_socket
@@ -764,6 +765,7 @@ class HostHandler(BaseHTTPRequestHandler):
                 "/api/session/voice/endOfUtterance",
                 "/api/session/voice/synthesize",
                 "/api/session/voice/turn",
+                "/api/session/voice/turn/stream",
             ):
                 self.connection.settimeout(
                     45 if path == "/api/session/voice/liveSession" else 305
@@ -780,6 +782,7 @@ class HostHandler(BaseHTTPRequestHandler):
                         service.live_voice_session(
                             entry["threadId"],
                             body.get("sdp"),
+                            body.get("voice"),
                         ),
                     )
                 elif path == "/api/session/voice/transcribe":
@@ -807,8 +810,19 @@ class HostHandler(BaseHTTPRequestHandler):
                             entry["threadId"],
                             body.get("text"),
                             body.get("locale"),
+                            body.get("voice"),
                         ),
                     )
+                elif path == "/api/session/voice/turn/stream":
+                    stream = VoiceTurnStream(
+                        service,
+                        account["username"],
+                        entry["workspaceId"],
+                        entry["projectName"],
+                        entry["threadId"],
+                        body.get("transcript"),
+                    )
+                    serve_voice_turn(self, stream)
                 else:
                     self.reply(
                         200,

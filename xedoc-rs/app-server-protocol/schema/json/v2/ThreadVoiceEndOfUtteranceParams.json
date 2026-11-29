@@ -5,7 +5,7 @@
       "type": "string"
     },
     "confidenceThreshold": {
-      "description": "Completion probability required to end the turn; defaults to 0.8.",
+      "description": "Completion probability required to end the turn; defaults to 0.95.",
       "format": "double",
       "type": [
         "number",

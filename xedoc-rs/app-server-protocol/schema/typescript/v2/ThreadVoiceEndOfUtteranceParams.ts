@@ -4,6 +4,6 @@
 
 export type ThreadVoiceEndOfUtteranceParams = { threadId: string, audioBase64: string,
 /**
- * Completion probability required to end the turn; defaults to 0.8.
+ * Completion probability required to end the turn; defaults to 0.95.
  */
 confidenceThreshold?: number | null, };

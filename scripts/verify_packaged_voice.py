@@ -142,6 +142,18 @@ def main():
                         "GPT-Live requires an OpenAI API key configured on the host; "
                         "OAuth alone is not supported."
                     ),
+                    "voices": [
+                        {
+                            "id": "en_US-joe-medium",
+                            "name": "Joe · English",
+                            "provider": "local",
+                        },
+                        {
+                            "id": "de_DE-thorsten-medium",
+                            "name": "Thorsten · Deutsch",
+                            "provider": "local",
+                        },
+                    ],
                 }, status
                 print("PASS: stored OAuth enables the packaged worker", flush=True)
 
@@ -153,7 +165,10 @@ def main():
                         "thread/voice/synthesize",
                         {
                             **params,
-                            "locale": locale,
+                            "locale": "en" if locale == "de" else "de",
+                            "voice": "de_DE-thorsten-medium"
+                            if locale == "de"
+                            else "en_US-joe-medium",
                             "text": text,
                         },
                     )
@@ -203,7 +218,7 @@ def main():
                         decision = request("thread/voice/endOfUtterance", eou_params)
                         probability = decision["probability"]
                         assert 0 < probability < 1, decision
-                        assert decision["endOfUtterance"] == (probability >= 0.8), (
+                        assert decision["endOfUtterance"] == (probability >= 0.95), (
                             decision
                         )
                         for threshold in (0, 1):
@@ -234,7 +249,14 @@ def main():
                     },
                 )
                 status = request("thread/voice/status", params)
-                assert status == {
+                assert status["liveAvailable"] is True, status
+                assert any(
+                    voice["id"] == "nuri" and voice["provider"] == "live"
+                    for voice in status["voices"]
+                ), status
+                assert {
+                    key: value for key, value in status.items() if key != "voices"
+                } == {
                     "available": True,
                     "unavailableReason": None,
                     "liveAvailable": True,

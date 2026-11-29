@@ -282,7 +282,7 @@ def smart_turn_features(samples):
 
 
 def end_of_utterance(request: dict, cache: Path, recognizers: dict):
-    threshold = request.get("confidenceThreshold", 0.8)
+    threshold = request.get("confidenceThreshold", 0.95)
     if (
         isinstance(threshold, bool)
         or not isinstance(threshold, (int, float))

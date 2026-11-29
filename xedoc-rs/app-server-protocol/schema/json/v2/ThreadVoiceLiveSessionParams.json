@@ -6,6 +6,12 @@
     },
     "threadId": {
       "type": "string"
+    },
+    "voice": {
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "required": [

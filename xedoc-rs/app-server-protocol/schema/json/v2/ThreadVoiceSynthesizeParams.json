@@ -9,6 +9,13 @@
     },
     "threadId": {
       "type": "string"
+    },
+    "voice": {
+      "description": "Omit to choose the local voice from locale.",
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "required": [

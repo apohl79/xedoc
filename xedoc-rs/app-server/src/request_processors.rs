@@ -408,6 +408,7 @@ mod thread_fork_goal;
 mod thread_processor;
 mod token_usage_replay;
 mod turn_processor;
+mod voice_catalog;
 mod voice_processor;
 
 pub(crate) use account_processor::AccountRequestProcessor;
