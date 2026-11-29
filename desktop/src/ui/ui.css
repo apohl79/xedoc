@@ -32,7 +32,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
   -webkit-app-region: drag;
 }
 
-button, input, a { -webkit-app-region: no-drag; }
+button, input, select, a { -webkit-app-region: no-drag; }
 
 h1 { margin: 0; font-size: 20px; font-weight: 600; }
 h2 { margin: 0; font-size: 13px; font-weight: 600; }
@@ -58,9 +58,9 @@ button {
 button:hover:not(:disabled) { border-color: var(--secondary); }
 button:disabled { opacity: 0.45; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #1a1022; font-weight: 600; }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-input[type="text"], input[type="password"], input[type="url"] {
+input[type="text"], input[type="password"], input[type="url"], select {
   font: inherit;
   color: var(--primary);
   background: var(--surface);

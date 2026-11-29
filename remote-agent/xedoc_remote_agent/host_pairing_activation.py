@@ -5,21 +5,23 @@ import ssl
 from .host_bridge_setup import check_bridge_route
 
 
-def pairing_target(server):
-    if server.tls_config.network_mode == "external":
+def pairing_target(server, route: str | None = None):
+    if route not in (None, "direct", "bridge"):
+        raise ValueError("Expected a direct or bridge pairing route")
+    if route != "bridge" and server.secure and server.device_pairing is not None:
         return server
-    return server.bridge_access.server
+    return server.bridge_access.server if route != "direct" else None
 
 
 def can_invite_device(server) -> bool:
     return pairing_target(server) is not None
 
 
-def invite_device(server) -> dict:
+def invite_device(server, route: str | None = None) -> dict:
     with server.pairing_lock:
-        if not can_invite_device(server):
-            raise ValueError("Configure and start the sendnix bridge before inviting a device")
-        target = pairing_target(server)
+        target = pairing_target(server, route)
+        if target is None:
+            raise ValueError("Configure LAN HTTPS or a sendnix bridge before inviting a device")
         if getattr(target, "bridge_only", False) and check_bridge_route(target) != "ready":
             raise ValueError(
                 "The public bridge does not present this host's certificate. "
@@ -38,4 +40,7 @@ def invite_device(server) -> dict:
             raise ValueError(
                 "The running listener client CA changed; restart Host GUI before pairing"
             )
-        return pairing.invite_details(config, config.tls_cert.parent / "ca-cert.pem")
+        return pairing.invite_details(
+            config, config.tls_cert.parent / "ca-cert.pem",
+            route="bridge" if getattr(target, "bridge_only", False) else "direct",
+        )

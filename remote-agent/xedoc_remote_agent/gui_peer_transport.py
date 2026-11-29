@@ -99,9 +99,18 @@ class GuiPeerTransport:
             return True
         return HostDevicePairing(self.home).allowed(_der(record["boundDevice"]))
 
-    def _public_route(self):
-        config = load_bridge_config(self.home) or HostGuiConfig.load(self.home)
-        if not config.origin.startswith("https://") or config.tls_cert is None:
+    def _public_route(self, route):
+        loaders = (
+            (load_bridge_config, HostGuiConfig.load) if route == "bridge"
+            else (HostGuiConfig.load, load_bridge_config)
+        )
+        config = None
+        for load in loaders:
+            candidate = load(self.home)
+            if candidate is not None and candidate.origin.startswith("https://"):
+                config = candidate
+                break
+        if config is None or config.tls_cert is None:
             return None
         ca_path = config.tls_cert.parent / "ca-cert.pem"
         if not ca_path.exists():
@@ -120,10 +129,10 @@ class GuiPeerTransport:
             ).decode(),
         })
 
-    def _offer(self, nonce):
+    def _offer(self, nonce, route="direct"):
         value = {
             "certificate": self.service.identity.certificate.pem.decode("ascii"),
-            "gui": self._public_route(),
+            "gui": self._public_route(route),
             "hostname": host_hostname(),
             "nonce": nonce,
             "expiresAt": int(time.time()) + 120,
@@ -178,7 +187,14 @@ class GuiPeerTransport:
         return self.service.state.relationship(certificate.host_id)
 
     def register(self, params):
-        if not isinstance(params, dict) or set(params) != {"trust", "certificate", "privateKey"}:
+        if (
+            not isinstance(params, dict)
+            or set(params) not in (
+                {"trust", "certificate", "privateKey"},
+                {"trust", "certificate", "privateKey", "route"},
+            )
+            or params.get("route", "direct") not in ("direct", "bridge")
+        ):
             raise BrokerError.invalid_request()
         trust = _trust(params["trust"])
         credentials = {
@@ -187,7 +203,7 @@ class GuiPeerTransport:
             "privateKey": params["privateKey"],
         }
         nonce = secrets.token_urlsafe(24)
-        offer = self._offer(nonce)
+        offer = self._offer(nonce, params.get("route", "direct"))
         response = self._request(credentials, "/api/agent/pair", offer, 30)
         if response.get("nonce") != nonce:
             raise BrokerError.unauthorized()

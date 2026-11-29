@@ -108,8 +108,12 @@ class HostDevicePairing:
     def invite(self, config: HostGuiConfig, server_ca: Path) -> str:
         return self.invite_details(config, server_ca)["invitation"]
 
-    def invite_details(self, config: HostGuiConfig, server_ca: Path) -> dict:
+    def invite_details(
+        self, config: HostGuiConfig, server_ca: Path, *, route: str | None = None
+    ) -> dict:
         config.validate()
+        if route not in (None, "direct", "bridge"):
+            raise ValueError("Expected a direct or bridge pairing route")
         if config.tls_cert is None or not config.origin.startswith("https://"):
             raise ValueError("Configure private-CA HTTPS before pairing devices")
         try:
@@ -134,7 +138,7 @@ class HostDevicePairing:
             )
         value = {
             "version": 1, "origin": config.origin, "token": token,
-            "route": "direct" if config.network_mode == "external" else "bridge",
+            "route": route or ("direct" if config.network_mode == "external" else "bridge"),
             "serverCA": base64.b64encode(ca.public_bytes(serialization.Encoding.DER)).decode(),
             "serverCertificate": base64.b64encode(
                 leaf.public_bytes(serialization.Encoding.DER)

@@ -1,6 +1,6 @@
 "use strict";
 
-// Port of HostDevicePairing.swift: bridge invitations, device enrollment, pinned host trust, and the
+// Port of HostDevicePairing.swift: LAN/bridge invitations, device enrollment, pinned host trust, and the
 // device client identity. Paired sessions reach their host through bridge-proxy.js.
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -258,6 +258,7 @@ async function pair(invitation, name) {
     const client = await identity(record);
     const privateKey = crypto.createPrivateKey(client.key).export({ type: "pkcs8", format: "der" });
     await localPairing.send(local.url, "device/agent-host", {
+      route: invitation.route ?? "direct",
       trust: {
         origin: invitation.origin,
         serverCA: invitation.serverCA.toString("base64"),

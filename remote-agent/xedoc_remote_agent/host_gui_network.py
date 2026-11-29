@@ -14,7 +14,9 @@ from .host_gui_config import HostGuiConfig
 
 def network_tls_config(config: HostGuiConfig, home: Path) -> HostGuiConfig:
     config.validate()
-    if config.network_mode != "external":
+    if not config.origin.startswith("https://") or (
+        config.network_mode == "internal" and config.tls_client_ca is not None
+    ):
         return config
     pairing = HostDevicePairing(home)
     pairing._authority()
@@ -37,14 +39,11 @@ def network_command(home: Path, mode: str | None) -> None:
 
 def device_invitation(home: Path, server_ca: Path | None) -> dict:
     config = HostGuiConfig.load(home)
-    if config.network_mode != "external":
-        raise ValueError(
-            "Direct device invitations require external network mode; "
-            "use device-pairing invite for a bridge"
-        )
+    if not config.origin.startswith("https://"):
+        raise ValueError("Configure LAN HTTPS with host-gui setup before pairing directly")
     network_tls_config(config, home).create_tls_context()
     invitation = HostDevicePairing(home).invite_details(
-        config, server_ca or config.tls_cert.parent / "ca-cert.pem"
+        config, server_ca or config.tls_cert.parent / "ca-cert.pem", route="direct"
     )
     fingerprint = x509.load_pem_x509_certificate(
         config.tls_cert.read_bytes()

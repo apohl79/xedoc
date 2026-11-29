@@ -45,6 +45,10 @@ Pair Device… stores the device key in the app’s user data directory
 (`paired-hosts.json`). The key is encrypted with the OS keystore (`safeStorage`)
 when available; otherwise it is stored unencrypted with mode `0600`. Paired
 hosts must use a non-loopback hostname.
+Pair Device defaults to Local network when LAN HTTPS is available; it does not
+need a bridge. Choose Across networks for a sendnix invitation. Enable LAN HTTPS
+with `xedoc-remote-agentd host-gui setup` on both computers for agents to reach
+each other directly. Internal-mode account sign-in stays unchanged.
 Pairing also enrolls this computer's broker for remote sessions in the host's
 configured workspaces, over the same direct or bridge route. The local broker
 uses the device identity only during enrollment, then signs requests with its

@@ -1,6 +1,6 @@
 "use strict";
 
-// Port of PairDeviceView.swift; requests go through the main process (local access or the host page).
+// Requests go through the main process (local access or the host page).
 const api = window.xedoc;
 const $ = (id) => document.getElementById(id);
 $("share").hidden = api.platform !== "darwin";
@@ -8,7 +8,8 @@ if (api.platform === "darwin") {
   $("local-help").textContent = "For this Mac’s host, connect using This Mac in Hosts. For another host, sign in as an administrator and retry.";
 }
 const model = {
-  origin: "", enabled: null, canInvite: false, bridgeStatus: "", suggestedPort: null, invitation: "",
+  origin: "", enabled: null, canInvite: false, route: null, supportsRoutes: false,
+  bridgeStatus: "", suggestedPort: null, invitation: "",
   invitationID: "", preview: null, expiresAt: 0, status: "pending", failure: null, working: false,
 };
 
@@ -34,7 +35,8 @@ async function update(create) {
   model.failure = null;
   render();
   try {
-    const result = await request(create ? "device/invite" : "device/pairing", create ? {} : null);
+    const body = model.supportsRoutes ? { route: model.route } : {};
+    const result = await request(create ? "device/invite" : "device/pairing", create ? body : null);
     if (create) {
       const { invitation, invitationId, expiresAt } = result;
       if (typeof invitation !== "string" || typeof invitationId !== "string" || typeof expiresAt !== "number") {
@@ -50,17 +52,30 @@ async function update(create) {
       if (typeof result.enabled !== "boolean") {
         throw new Error("Update the host to a version that supports device pairing.");
       }
-      const setup = await request("device/bridge-setup");
-      if (!["ready", "mismatch", "unreachable", "unconfigured"].includes(setup.status)) {
-        throw new Error("Update the host to check bridge port availability.");
-      }
-      model.bridgeStatus = setup.status;
-      model.suggestedPort = typeof setup.suggestedOrigin === "string" ? suggestedPort(setup.suggestedOrigin) : null;
+      model.supportsRoutes = Array.isArray(result.routes);
+      const routes = model.supportsRoutes ? result.routes : result.enabled
+        ? [{ route: result.networkMode === "external" ? "direct" : "bridge", origin: result.origin }] : [];
+      model.route ??= routes.some((entry) => entry.route === "direct") ? "direct"
+        : routes.some((entry) => entry.route === "bridge") ? "bridge" : "direct";
+      const selected = routes.find((entry) => entry.route === model.route);
+      model.origin = selected?.origin ?? "";
       model.enabled = result.enabled;
       model.canInvite = (typeof result.canInvite === "boolean" ? result.canInvite : result.enabled)
-        && setup.status === "ready";
+        && Boolean(selected);
+      model.bridgeStatus = "";
+      model.suggestedPort = null;
+      if (model.route === "bridge") {
+        const setup = await request("device/bridge-setup");
+        if (!["ready", "mismatch", "unreachable", "unconfigured"].includes(setup.status)) {
+          throw new Error("Update the host to check bridge port availability.");
+        }
+        model.bridgeStatus = setup.status;
+        model.suggestedPort = typeof setup.suggestedOrigin === "string" ? suggestedPort(setup.suggestedOrigin) : null;
+        model.canInvite &&= setup.status === "ready";
+      }
     }
   } catch (error) {
+    model.canInvite = false;
     if (create) Object.assign(model, { canInvite: false, invitation: "", invitationID: "", preview: null });
     model.failure = error.message;
   }
@@ -95,10 +110,18 @@ function render() {
   $("step").textContent = !model.invitation ? `Step 1 of 3 · On this ${api.platform === "darwin" ? "Mac" : "computer"}`
     : completed ? "Step 3 of 3 · On the other device" : "Step 2 of 3 · On the other device";
   $("origin").textContent = preview?.origin ?? model.origin;
+  $("route-choice").hidden = completed || Boolean(preview) || !model.supportsRoutes;
+  $("route").value = model.route ?? "direct";
+  $("route").disabled = working;
+  $("route-help").textContent = model.route === "bridge"
+    ? "Create a single-use invitation to reach this host across networks through its sendnix bridge."
+    : "Create a single-use invitation to reach this host directly on your local network. No bridge is needed.";
   $("completed").hidden = !completed;
   $("invitation").hidden = completed || !preview;
   $("ready").hidden = completed || Boolean(preview) || !model.canInvite;
-  $("setup").hidden = completed || Boolean(preview) || model.canInvite || model.enabled === null;
+  const needsSetup = !completed && !preview && !model.canInvite && model.enabled !== null;
+  $("setup").hidden = !needsSetup || model.route !== "bridge";
+  $("lan-setup").hidden = !needsSetup || model.route !== "direct";
   $("checking").hidden = completed || Boolean(preview) || model.canInvite || model.enabled !== null
     || Boolean(model.failure);
   if (preview) {
@@ -139,6 +162,11 @@ $("copy").addEventListener("click", () => api.invoke("copy", model.invitation));
 $("share").addEventListener("click", () => api.invoke("share", model.invitation));
 $("close").addEventListener("click", () => api.invoke("close"));
 $("action").addEventListener("click", () => update(model.canInvite));
+$("route").addEventListener("change", () => {
+  model.route = $("route").value;
+  model.canInvite = false;
+  update(false);
+});
 window.addEventListener("beforeunload", (event) => {
   if (model.working) event.returnValue = false;
 });

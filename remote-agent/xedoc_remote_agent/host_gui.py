@@ -75,6 +75,9 @@ class HostServer(ThreadingHTTPServer):
         tls_config = tls_config or HostGuiConfig.load(home)
         if tls_config.origin != origin:
             raise ValueError("Running TLS configuration must match the Host GUI origin")
+        self.requires_device_pairing = (
+            tls_config.network_mode == "external" or tls_config.tls_client_ca is not None
+        )
         tls_config = network_tls_config(tls_config, home)
         self.tls_config = tls_config
         self.tls_context = tls_config.create_tls_context()
@@ -431,7 +434,9 @@ class HostHandler(BaseHTTPRequestHandler):
                     self.connection.getpeercert(binary_form=True)
                     if isinstance(self.connection, ssl.SSLSocket) else None
                 )
-                if not pairing.allowed(certificate):
+                if (
+                    self.server.requires_device_pairing or certificate is not None
+                ) and not pairing.allowed(certificate):
                     self.reply(403, {"error": "Paired device certificate required"})
                     return
             if path.startswith("/plugin-ui/"):
@@ -1171,6 +1176,11 @@ class HostHandler(BaseHTTPRequestHandler):
                     "canInvite": can_invite_device(pairing_server),
                     "origin": target.origin if target is not None else None,
                     "networkMode": pairing_server.tls_config.network_mode,
+                    "routes": [
+                        {"route": route, "origin": listener.origin}
+                        for route in ("direct", "bridge")
+                        if (listener := pairing_target(pairing_server, route)) is not None
+                    ],
                 })
                 return
             if self.command == "POST" and path in (
@@ -1178,10 +1188,8 @@ class HostHandler(BaseHTTPRequestHandler):
             ):
                 if target is None:
                     self.reply(409, {
-                        "error": "Use Pair Device to check for an unused bridge port, "
-                        "then run device-pairing setup on this host to install and start "
-                        "its connector. Each public port serves one host. "
-                        "Direct connections only need account login."
+                        "error": "Configure LAN HTTPS with host-gui setup, or configure "
+                        "a sendnix bridge with device-pairing setup, then try again."
                     })
                     return
                 if path == "/api/device/pairing-status":
@@ -1192,9 +1200,11 @@ class HostHandler(BaseHTTPRequestHandler):
                         raise ValueError("Expected an invitation ID")
                     self.reply(200, pairing.invitation_status(body["invitationId"]))
                     return
-                if body:
-                    raise ValueError("Expected an empty invitation request")
-                self.reply(200, invite_device(pairing_server))
+                if set(body) - {"route"} or (
+                    "route" in body and body["route"] not in ("direct", "bridge")
+                ):
+                    raise ValueError("Expected a direct or bridge invitation request")
+                self.reply(200, invite_device(pairing_server, body.get("route")))
                 return
             if self.command == "POST" and path in (
                 "/api/project/open-folder", "/api/session/instant"

@@ -32,6 +32,7 @@ class BridgeHostServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
     secure = True
     bridge_only = True
+    requires_device_pairing = True
 
     def __init__(self, host_server, home: Path, config: HostGuiConfig):
         self.pairing_server = host_server

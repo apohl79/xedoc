@@ -67,13 +67,13 @@
       </div>
       <div class="stack scroll">
         <div class="stack" data-step="0">
-          <p>Hosts in external network mode and hosts reached through the sendnix bridge require pairing. Internal direct connections only need sign-in.</p>
+          <p>Pair directly on the same local network, or use a sendnix bridge across networks. Pairing also connects your agents; internal direct browser access still only needs sign-in.</p>
           <h2>On a trusted computer connected to the host</h2>
           <p>In Xedoc, open the host and sign in as an administrator. Choose File → Pair Device… and create an invitation.</p>
           <p>If you only have terminal access to the host, run this command there:</p>
-          <p class="mono selectable">xedoc-remote-agentd device-pairing invite</p>
-          <p>For a direct host in external network mode, use host-gui pair-device instead of device-pairing invite.</p>
-          <p>For first-time setup, use Pair Device on a trusted computer to check for an unused sendnix bridge port, then run device-pairing setup on the host to install and start its connector. Each public port serves one host; all devices pairing with that host share it.</p>
+          <p class="mono selectable">xedoc-remote-agentd host-gui pair-device</p>
+          <p>In Pair Device, choose Local network for a direct invitation with no bridge. Enable LAN HTTPS on both hosts with host-gui setup so their agents can reach each other.</p>
+          <p>For hosts on different networks, choose Across networks, or use device-pairing invite from a terminal. For first-time bridge setup, use Pair Device to check for an unused sendnix port, then run device-pairing setup on the host. Each public port serves one host.</p>
           <h2>Then return to this device</h2>
           <p>Transfer the invitation directly using a trusted channel. Never get it from sendnix or the bridge.</p>
         </div>
@@ -86,7 +86,7 @@
         </div>
         <div class="stack" data-step="2">
           <h2>Compare both devices</h2>
-          <p>Check that this bridge address and host certificate fingerprint match those shown on the trusted computer, or printed beside the invitation in the host terminal.</p>
+          <p>Check that this host address and certificate fingerprint match those shown on the trusted computer, or printed beside the invitation in the host terminal.</p>
           <h2 id="preview-origin" class="selectable"></h2>
           <div>
             <p class="caption">Host certificate · SHA-256</p>
@@ -103,7 +103,7 @@
         </div>
         <div id="pairing-failure" class="stack" hidden>
           <p class="failure"></p>
-          <p>Check that the host’s bridge connector is running. If the invitation expired or was already used, create another on the trusted computer and paste it here. Direct host sign-in is unchanged.</p>
+          <p>For a direct connection, check that both devices are on the same network and LAN HTTPS is enabled. For a bridge connection, check the host’s bridge connector. If the invitation expired or was already used, create another on the trusted computer and paste it here.</p>
         </div>
       </div>
       <div class="actions">
