@@ -1693,6 +1693,10 @@ Each entry in `dynamicTools` is either a top-level function or a namespace conta
 
 Each function may set `deferLoading`. When omitted, it defaults to `false`. Deferred functions must belong to a namespace. Set it to `true` to keep the function registered while excluding it from the model-facing tool list sent on ordinary turns. When `tool_search` is available, deferred dynamic tools are searchable and can be exposed by a matching search result.
 
+On providers without namespace support, namespaced dynamic functions are exposed
+as `<namespace>_<function>` for that turn, including after a provider switch.
+Tool-call notifications retain the original namespace and function name.
+
 The server also registers built-in `browser_panel` tools (or `browser_panel_*`
 functions for providers without namespace support) on thread start, resume, and
 fork. These names are reserved and are handled by the server, not forwarded to

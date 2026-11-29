@@ -669,7 +669,14 @@ fn add_dynamic_tools(context: &CoreToolPlanContext<'_>, planned_tools: &mut Plan
             DynamicToolSpec::Namespace(namespace) => {
                 for tool in &namespace.tools {
                     let DynamicToolNamespaceTool::Function(tool) = tool;
-                    let Some(handler) = DynamicToolHandler::new_in_namespace(namespace, tool)
+                    let model_tool_name =
+                        if namespace_tools_enabled(context.step_context.turn.as_ref()) {
+                            ToolName::namespaced(&namespace.name, &tool.name)
+                        } else {
+                            ToolName::plain(format!("{}_{}", namespace.name, tool.name))
+                        };
+                    let Some(handler) =
+                        DynamicToolHandler::new_in_namespace(namespace, tool, model_tool_name)
                     else {
                         tracing::error!(
                             "Failed to convert dynamic tool {:?}.{:?} to OpenAI tool",

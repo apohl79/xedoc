@@ -31,34 +31,38 @@ use xedoc_tools::dynamic_tool_to_responses_api_tool;
 
 pub struct DynamicToolHandler {
     tool_name: ToolName,
+    dispatch_tool_name: ToolName,
     spec: ToolSpec,
     exposure: ToolExposure,
 }
 
 impl DynamicToolHandler {
     pub fn new(tool: &DynamicToolFunctionSpec) -> Option<Self> {
-        Self::from_parts(tool, /*namespace*/ None)
+        Self::from_parts(tool, /*namespace*/ None, ToolName::plain(&tool.name))
     }
 
     pub fn new_in_namespace(
         namespace: &DynamicToolNamespaceSpec,
         tool: &DynamicToolFunctionSpec,
+        model_tool_name: ToolName,
     ) -> Option<Self> {
-        Self::from_parts(tool, Some(namespace))
+        Self::from_parts(tool, Some(namespace), model_tool_name)
     }
 
     fn from_parts(
         tool: &DynamicToolFunctionSpec,
         namespace: Option<&DynamicToolNamespaceSpec>,
+        tool_name: ToolName,
     ) -> Option<Self> {
-        let tool_name = ToolName::new(
+        let dispatch_tool_name = ToolName::new(
             namespace.map(|namespace| namespace.name.clone()),
             tool.name.clone(),
         );
         let mut output_tool = dynamic_tool_to_responses_api_tool(tool).ok()?;
+        output_tool.name.clone_from(&tool_name.name);
         // Exposure controls deferral; tool search restores this marker for deferred results.
         output_tool.defer_loading = None;
-        let spec = match namespace {
+        let spec = match namespace.filter(|_| tool_name.namespace.is_some()) {
             Some(namespace) => ToolSpec::Namespace(ResponsesApiNamespace {
                 name: namespace.name.clone(),
                 description: if namespace.description.trim().is_empty() {
@@ -72,6 +76,7 @@ impl DynamicToolHandler {
         };
         Some(Self {
             tool_name,
+            dispatch_tool_name,
             spec,
             exposure: if tool.defer_loading {
                 ToolExposure::Deferred
@@ -142,7 +147,7 @@ impl DynamicToolHandler {
             &session,
             turn.as_ref(),
             call_id,
-            self.tool_name.clone(),
+            self.dispatch_tool_name.clone(),
             args,
         )
         .await
