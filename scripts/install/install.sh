@@ -1319,6 +1319,10 @@ install_macos_app() {
   fi
 
   if ! command -v brew >/dev/null 2>&1; then
+    PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+    export PATH
+  fi
+  if ! command -v brew >/dev/null 2>&1; then
     printf 'WARNING: Homebrew is not installed; skipping the Xedoc macOS app.\n' >&2
     return 0
   fi
