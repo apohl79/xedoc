@@ -524,6 +524,7 @@ class HostHandler(BaseHTTPRequestHandler):
                 "/favicon.svg",
                 "/favicon.png",
                 "/favicon.ico",
+                "/onepassword-icon.png",
                 "/IosevkaTermNFM-Medium.woff2",
                 "/XedocAile-Regular.woff2",
             ):
@@ -543,6 +544,7 @@ class HostHandler(BaseHTTPRequestHandler):
                     "/favicon.svg": "favicon.svg",
                     "/favicon.png": "favicon.png",
                     "/favicon.ico": "favicon.ico",
+                    "/onepassword-icon.png": "onepassword-icon.png",
                     "/IosevkaTermNFM-Medium.woff2": "IosevkaTermNFM-Medium.woff2",
                     "/XedocAile-Regular.woff2": "XedocAile-Regular.woff2",
                 }[path]
@@ -562,6 +564,7 @@ class HostHandler(BaseHTTPRequestHandler):
                     "/favicon.svg": "image/svg+xml",
                     "/favicon.png": "image/png",
                     "/favicon.ico": "image/x-icon",
+                    "/onepassword-icon.png": "image/png",
                     "/IosevkaTermNFM-Medium.woff2": "font/woff2",
                     "/XedocAile-Regular.woff2": "font/woff2",
                 }[path]

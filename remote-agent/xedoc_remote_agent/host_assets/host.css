@@ -368,6 +368,7 @@ aside button.project {
 .website-panel { display: flex; flex-direction: column; min-width: 0; }
 .website-toolbar { display: flex; align-items: center; gap: 4px; padding: 6px; border-bottom: 1px solid var(--border); }
 .website-toolbar button { flex: none; padding: 3px 8px; }
+.website-toolbar .onepassword-icon { display: block; width: 18px; height: 18px; }
 .website-toolbar input { flex: 1; min-width: 0; }
 .website-error { padding: 8px; color: var(--text); }
 .website-viewport { flex: 1; min-height: 0; }

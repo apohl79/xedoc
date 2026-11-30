@@ -280,7 +280,14 @@ window.XedocPluginPanels = class {
     address.value = url;
     address.addEventListener("click", () => address.select());
     toolbar.append(address);
-    if (/\bElectron\//.test(navigator.userAgent)) button("Open 1Password", "1P", "onepassword");
+    if (/\bElectron\//.test(navigator.userAgent)) {
+      const onepassword = button("Open 1Password", "", "onepassword");
+      const icon = document.createElement("img");
+      icon.className = "onepassword-icon";
+      icon.src = "/onepassword-icon.png";
+      icon.alt = "";
+      onepassword.append(icon);
+    }
     toolbar.addEventListener("submit", (event) => {
       event.preventDefault();
       this.websiteCommand("navigate", { id: panelId, url: address.value });
