@@ -19,6 +19,7 @@ from .controller import _default_client_factory
 from .errors import BrokerError
 from .host_apns import HostAPNs
 from .host_outside_projects import OTHER_WORKSPACE, session_inventory
+from .host_pairing_scope import project_allowed
 from .workspaces import load_bootstrap_descriptor
 
 
@@ -186,15 +187,15 @@ class HostPush:
 
     def _eligible(self) -> dict:
         with self.auth.lock:
-            now = time.time()
-            return {
-                key: value
-                for key, value in self._devices.items()
-                if self.auth.sessions.get(value["sessionHash"], ("", 0))[0]
-                == value["username"]
-                and self.auth.sessions[value["sessionHash"]][1] > now
-                and value["username"] in self.auth.users
-            }
+            eligible = {}
+            for key, value in self._devices.items():
+                try:
+                    account = self.auth.account_for_session_hash(value["sessionHash"])
+                except PermissionError:
+                    continue
+                if account["username"] == value["username"]:
+                    eligible[key] = value
+            return eligible
 
     def _deliver(self, thread_id: str, kind: str) -> None:
         roots, _ = self.workspaces._config()
@@ -208,9 +209,12 @@ class HostPush:
                 device = self._eligible().get(secret_hash)
                 if device is None:
                     continue
-                user = self.auth.users[device["username"]]
+                user = self.auth.account_for_session_hash(device["sessionHash"])
                 admin = user["role"] == "admin"
-                access = (device["username"], admin, tuple(user["workspaces"]))
+                access = (
+                    device["username"], admin, tuple(user["workspaces"]),
+                    json.dumps(user.get("scope"), sort_keys=True),
+                )
             if access not in inventories:
                 inventory = session_inventory(
                     self.workspaces, access[0], roots, include_outside=admin
@@ -222,6 +226,7 @@ class HostPush:
                     or workspace_id != OTHER_WORKSPACE
                     and workspace_id in access[2]
                     for session in sessions
+                    if project_allowed(user.get("scope"), self.workspaces, workspace_id, session["projectName"])
                 }
             entry = inventories[access].get(thread_id)
             if entry is None:
@@ -254,11 +259,12 @@ class HostPush:
                     current = self._eligible().get(secret_hash)
                     if current != device:
                         break
-                    user = self.auth.users[device["username"]]
+                    user = self.auth.account_for_session_hash(device["sessionHash"])
                     if (
                         device["username"],
                         user["role"] == "admin",
                         tuple(user["workspaces"]),
+                        json.dumps(user.get("scope"), sort_keys=True),
                     ) != access:
                         break
                     try:

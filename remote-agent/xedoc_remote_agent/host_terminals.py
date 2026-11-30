@@ -15,6 +15,7 @@ import time
 
 from .errors import BrokerError, map_controller_error
 from .host_outside_projects import OTHER_WORKSPACE
+from .host_pairing_scope import project_allowed
 
 _TERMINAL_LIMIT = 128
 _REPLAY_BYTES = 256 * 1024
@@ -241,9 +242,11 @@ class HostTerminals:
             for terminal_id, terminal in list(self.entries.items()):
                 if terminal.username != account["username"]:
                     continue
-                if account["role"] == "admin" or (
+                if (account["role"] == "admin" or (
                     terminal.workspace_id != OTHER_WORKSPACE
                     and terminal.workspace_id in account["workspaces"]
+                )) and project_allowed(
+                    account.get("scope"), self.workspaces, terminal.workspace_id, terminal.project_name,
                 ):
                     visible.append(terminal)
                 else:

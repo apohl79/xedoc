@@ -25,6 +25,10 @@
       <p>On the other device: finish saving the pairing and choose Connect to host. No account login or certificate installation is needed.</p>
     </div>
     <div id="invitation" class="stack" hidden>
+      <div>
+        <h2>Allowed scope</h2>
+        <p id="invitation-scope" class="pairing-scope-summary secondary selectable"></p>
+      </div>
       <p>On the other computer, iPhone, or iPad: open Xedoc → Hosts → Pair a host. Choose I have an invitation, paste the invitation, then choose Verify host.</p>
       <div class="row">
         <button id="copy" type="button">Copy invitation</button>
@@ -44,7 +48,19 @@
     </div>
     <div id="ready" class="stack" hidden>
       <p id="route-help"></p>
-      <p>Pairing also lets the other computer’s agents start and control sessions in this host’s configured workspaces. Enable the chosen route on both hosts for agents to reach each other.</p>
+      <div id="scope-choice" class="stack">
+        <label class="stack">
+          Allowed scope
+          <select id="scope-mode" aria-describedby="scope-help">
+            <option value="all">All workspaces and projects</option>
+            <option value="selected">Selected workspaces and projects</option>
+          </select>
+        </label>
+        <p id="scope-help" class="secondary"></p>
+        <div id="scope-items" class="pairing-scope-items" hidden></div>
+        <p id="scope-empty" class="warning" hidden>Select at least one workspace or project.</p>
+      </div>
+      <p>Pairing also lets the other computer’s agents start and control sessions within the allowed scope. Enable the chosen route on both hosts for agents to reach each other.</p>
       <p>Next, you’ll transfer the invitation and compare the host fingerprint on both devices.</p>
     </div>
     <div id="lan-setup" class="stack" hidden>

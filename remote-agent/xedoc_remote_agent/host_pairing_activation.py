@@ -3,6 +3,7 @@
 import ssl
 
 from .host_bridge_setup import check_bridge_route
+from .host_pairing_scope import normalize_scope, require_project, scope_workspaces
 
 
 def pairing_target(server, route: str | None = None):
@@ -17,7 +18,17 @@ def can_invite_device(server) -> bool:
     return pairing_target(server) is not None
 
 
-def invite_device(server, route: str | None = None) -> dict:
+def invite_device(server, route: str | None = None, *, scope=None) -> dict:
+    scope = normalize_scope(scope)
+    if scope is not None:
+        configured = {entry["workspaceId"] for entry in server.workspaces.snapshot()["workspaces"]}
+        if not scope_workspaces(scope) <= configured:
+            raise ValueError("Unknown scope workspace")
+        for workspace_id, names in scope["projects"].items():
+            for name in names:
+                require_project(
+                    {"scope": scope}, workspace_id, name, service=server.workspaces,
+                )
     with server.pairing_lock:
         target = pairing_target(server, route)
         if target is None:
@@ -43,4 +54,5 @@ def invite_device(server, route: str | None = None) -> dict:
         return pairing.invite_details(
             config, config.tls_cert.parent / "ca-cert.pem",
             route="bridge" if getattr(target, "bridge_only", False) else "direct",
+            scope=scope,
         )

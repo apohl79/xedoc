@@ -59,6 +59,9 @@ class GuiPeerTransport:
         self.service = service
         self.path = home / "remote-agent" / "gui-peers.json"
         self._lock = threading.RLock()
+        if service is not None:
+            service.state.pairing_scope_loader = self.pairing_scope
+            service.state.pairing_workspaces = service.catalog.workspaces
 
     def _records(self):
         try:
@@ -80,6 +83,9 @@ class GuiPeerTransport:
             records = self._records()
             if host_id not in records and len(records) >= _HOST_LIMIT:
                 raise BrokerError.limit_exceeded()
+            existing = records.get(host_id, {})
+            if "boundDevice" in existing and "boundDevice" not in record:
+                record = {**record, "boundDevice": existing["boundDevice"]}
             records[host_id] = record
             content = json.dumps(records).encode()
             if len(content) > _LIMIT:
@@ -98,6 +104,15 @@ class GuiPeerTransport:
         if record is None or "boundDevice" not in record:
             return True
         return HostDevicePairing(self.home).allowed(_der(record["boundDevice"]))
+
+    def pairing_scope(self, host_id):
+        record = self._records().get(host_id)
+        if record is None or "boundDevice" not in record:
+            return None
+        try:
+            return HostDevicePairing(self.home).scope(_der(record["boundDevice"]))
+        except PermissionError as error:
+            raise BrokerError.unauthorized() from error
 
     def _public_route(self, route):
         loaders = (

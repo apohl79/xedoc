@@ -50,9 +50,7 @@ class HostBrowser:
             ]
             if candidates:
                 target = max(candidates, key=lambda session: session["browserSeenAt"])
-                user = self.panels.auth.users.get(target["username"])
-                if user is not None:
-                    account = {"username": target["username"], **user}
+                account = self.panels.auth.account(target["cookie"])
         session = self._session(account, thread_id)
         with self.panels.lock:
             if time.monotonic() - session.get("browserSeenAt", 0) > 5:

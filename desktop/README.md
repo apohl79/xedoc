@@ -54,6 +54,12 @@ Pairing also enrolls this computer's broker for remote sessions in the host's
 configured workspaces, over the same direct or bridge route. The local broker
 uses the device identity only during enrollment, then signs requests with its
 own identity. Revoking the device also blocks its broker access.
+When creating an invitation, choose All or selected workspaces and projects.
+A selected workspace includes its current and future projects; selecting an
+individual project does not allow its workspace root or sibling projects.
+The host enforces the same scope for the GUI and agent tools. Existing pairings
+retain All access. This controls session access, not an agent's filesystem
+sandbox; the host's sandbox and approval settings still apply.
 
 Allow notifications when asked by the desktop environment. Alerts behave as in
 the macOS app: only host/project names, only for the signed-in user, and a

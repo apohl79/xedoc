@@ -38,6 +38,7 @@ from .host_gui_local import LocalHostAccess
 from .host_gui_network import device_invitation, network_command, network_tls_config
 from .host_device_pairing import HostDevicePairing
 from .host_pairing_activation import can_invite_device, invite_device, pairing_target
+from .host_pairing_scope import project_allowed, require_project, scope_choices
 from .host_pins import HostPins
 from .host_bridge_setup import bridge_setup
 from .host_hostname import host_hostname
@@ -428,15 +429,24 @@ class HostHandler(BaseHTTPRequestHandler):
             elif local_token is None and not enrollment and not ca_enrollment and not agent_request:
                 self.reply(403, {"error": "Use paired HTTPS or this computer's local access"})
                 return
-            if local_token is None and not enrollment and not ca_enrollment and not agent_request and (
-                path == "/" or path.startswith("/api/") and path != "/api/host-info"
+            if (
+                local_token is None and not enrollment and not ca_enrollment
+                and not agent_request and path != "/api/host-info"
             ):
                 cookies = SimpleCookie(self.headers.get("Cookie", ""))
                 token = cookies["xedoc_host"].value if "xedoc_host" in cookies else ""
-                owner_token = self.server.auth.owner_session(token)
+                owner_token = self.server.auth.paired_session(certificate, token)
                 if owner_token != token:
                     self.local_session_cookie = owner_token
             if path.startswith("/plugin-ui/"):
+                if local_token is None:
+                    account = self.server.auth.account(
+                        getattr(self, "local_session_cookie", None) or token
+                    )
+                    panel_token = path.split("/", 3)[2]
+                    entry = self.server.plugin_panels.entry(panel_token)
+                    if entry["owner"][0] != account["username"]:
+                        raise PermissionError("Plugin panel access denied")
                 proxy_plugin_panel(self, self.server.plugin_panels, path, parsed.query)
                 return
             if self.command not in ("GET", "POST"):
@@ -741,7 +751,10 @@ class HostHandler(BaseHTTPRequestHandler):
                     200,
                     {
                         "workspaces": [
-                            {"workspaceId": key, "sessions": sessions}
+                            {"workspaceId": key, "sessions": [
+                                session for session in sessions
+                                if project_allowed(account.get("scope"), service, key, session["projectName"])
+                            ]}
                             for key, sessions in inventory.items()
                             if admin
                             or (key != OTHER_WORKSPACE and key in account["workspaces"])
@@ -862,6 +875,8 @@ class HostHandler(BaseHTTPRequestHandler):
                     if self.command == "POST"
                     else parse_qs(parsed.query).get("projectName", [""])[0]
                 )
+                if not multiplex_browser_poll:
+                    require_project(account, workspace_id, project_name, service=service)
                 if path == "/api/browser/command":
                     raise BrokerError.unauthorized(
                         "Browser commands require local host authentication"
@@ -1087,6 +1102,14 @@ class HostHandler(BaseHTTPRequestHandler):
                             for name in pins
                             if name not in listed
                         )
+                    projects = [
+                        project for project in projects
+                        if project_allowed(account.get("scope"), service, workspace_id, project["name"])
+                    ]
+                    pins = [
+                        name for name in pins
+                        if project_allowed(account.get("scope"), service, workspace_id, name)
+                    ]
                     self.reply(
                         200,
                         {
@@ -1095,6 +1118,10 @@ class HostHandler(BaseHTTPRequestHandler):
                         },
                     )
                     return
+                require_project(
+                    account, workspace_id, body.get("projectName")
+                    if path == "/api/project/pin" else body.get("name"),
+                )
                 if self.command == "POST" and path == "/api/project/pin":
                     if workspace_id != OTHER_WORKSPACE and workspace_id not in {
                         entry["workspaceId"] for entry in service.snapshot()["workspaces"]
@@ -1186,6 +1213,7 @@ class HostHandler(BaseHTTPRequestHandler):
                         for route in ("direct", "bridge")
                         if (listener := pairing_target(pairing_server, route)) is not None
                     ],
+                    "scopeChoices": scope_choices(service),
                 })
                 return
             if self.command == "POST" and path in (
@@ -1205,11 +1233,13 @@ class HostHandler(BaseHTTPRequestHandler):
                         raise ValueError("Expected an invitation ID")
                     self.reply(200, pairing.invitation_status(body["invitationId"]))
                     return
-                if set(body) - {"route"} or (
+                if set(body) - {"route", "scope"} or (
                     "route" in body and body["route"] not in ("direct", "bridge")
                 ):
                     raise ValueError("Expected a direct or bridge invitation request")
-                self.reply(200, invite_device(pairing_server, body.get("route")))
+                self.reply(200, invite_device(
+                    pairing_server, body.get("route"), scope=body.get("scope"),
+                ))
                 return
             if self.command == "POST" and path in (
                 "/api/project/open-folder", "/api/session/instant"

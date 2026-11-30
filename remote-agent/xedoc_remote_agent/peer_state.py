@@ -14,6 +14,7 @@ import time
 from typing import Callable, Iterable
 
 from .errors import BrokerError, ErrorCode
+from .host_pairing_scope import allows_project
 from .models import MAX_ID_LENGTH
 from .peer_identity import (
     CertificateMaterial,
@@ -110,11 +111,17 @@ class Grant:
 class GrantPolicy:
     """Evaluates a relationship's current grants without exposing state rows."""
 
-    def __init__(self, grants: tuple[Grant, ...]) -> None:
+    def __init__(self, grants: tuple[Grant, ...], pairing_scope=None, workspaces=None) -> None:
         self._grants = grants
+        self._pairing_scope = pairing_scope
+        self._workspaces = workspaces
 
     def permits_workspace(self, workspace_id: str) -> bool:
-        return any(
+        return (
+            self._pairing_scope is None
+            or workspace_id in self._pairing_scope["workspaces"]
+            or workspace_id in self._pairing_scope["projects"]
+        ) and any(
             grant.workspace_id is None or grant.workspace_id == workspace_id
             for grant in self._grants
         )
@@ -141,6 +148,31 @@ class GrantPolicy:
             for grant in self._grants
         )
 
+    def permits_project(self, workspace_id: str, project_name: str) -> bool:
+        return self.permits_workspace(workspace_id) and allows_project(
+            self._pairing_scope, workspace_id, project_name
+        )
+
+    def permits_path(self, cwd) -> bool:
+        if self._pairing_scope is None:
+            return True
+        if self._workspaces is None:
+            return False
+        try:
+            registry = self._workspaces.snapshot()
+            candidate = Path(cwd).resolve()
+            workspace = registry.workspace_for_path(candidate)
+            if workspace is None:
+                return False
+            relative = candidate.relative_to(workspace.root.resolve())
+            if workspace.workspace_id in self._pairing_scope["workspaces"]:
+                return True
+            return bool(relative.parts) and self.permits_project(
+                workspace.workspace_id, relative.parts[0]
+            )
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return False
+
 
 @dataclass(frozen=True)
 class ReadAdmission:
@@ -151,10 +183,12 @@ class ReadAdmission:
     scope: str
     grant_revision: int
     grants: tuple[Grant, ...]
+    pairing_scope: dict | None = None
+    workspaces: object = None
 
     @property
     def policy(self) -> GrantPolicy:
-        return GrantPolicy(self.grants)
+        return GrantPolicy(self.grants, self.pairing_scope, self.workspaces)
 
 
 class PeerState:
@@ -176,6 +210,8 @@ class PeerState:
         ):
             raise BrokerError.invalid_request()
         self.audit_retention_days = audit_retention_days
+        self.pairing_scope_loader = lambda host_id: None
+        self.pairing_workspaces = None
         self.database_path = self.directory / STATE_NAME
         self.key_path = self.directory / IDENTITY_KEY_NAME
         self.certificate_path = self.directory / IDENTITY_CERTIFICATE_NAME
@@ -896,6 +932,8 @@ class PeerState:
                 scope=scope,
                 grant_revision=relationship.grant_revision,
                 grants=grants,
+                pairing_scope=self.pairing_scope_loader(peer_host_id),
+                workspaces=self.pairing_workspaces,
             )
 
     def admit_write(
@@ -923,6 +961,8 @@ class PeerState:
                 scope=scope,
                 grant_revision=relationship.grant_revision,
                 grants=grants,
+                pairing_scope=self.pairing_scope_loader(peer_host_id),
+                workspaces=self.pairing_workspaces,
             )
 
     def finalize_read_admission(
@@ -961,6 +1001,7 @@ class PeerState:
             if (
                 relationship.grant_revision != admission.grant_revision
                 or grants != admission.grants
+                or self.pairing_scope_loader(admission.peer_host_id) != admission.pairing_scope
             ):
                 raise BrokerError.unauthorized()
             self._audit(
@@ -990,6 +1031,7 @@ class PeerState:
             if (
                 relationship.grant_revision != admission.grant_revision
                 or grants != admission.grants
+                or self.pairing_scope_loader(admission.peer_host_id) != admission.pairing_scope
             ):
                 raise BrokerError.unauthorized()
 

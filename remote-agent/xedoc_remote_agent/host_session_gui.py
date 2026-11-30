@@ -15,6 +15,7 @@ from urllib.parse import quote, urlsplit
 
 from .controller import _default_client_factory
 from .errors import BrokerError
+from .host_pairing_scope import require_project
 from .workspaces import load_bootstrap_descriptor
 
 
@@ -213,6 +214,7 @@ class HostSessionGuis:
                 and entry["workspaceId"] not in account["workspaces"]
             ):
                 raise BrokerError.not_found()
+            require_project(account, entry["workspaceId"], entry["projectName"])
             return entry
 
     def inference(self, account, thread_id):

@@ -11,7 +11,76 @@ const model = {
   origin: "", enabled: null, canInvite: false, route: null, supportsRoutes: false,
   bridgeStatus: "", suggestedPort: null, invitation: "",
   invitationID: "", preview: null, expiresAt: 0, status: "pending", failure: null, working: false,
+  scopeChoices: null, scopeMode: "all", scope: { workspaces: [], projects: Object.create(null) }, invitationScope: "",
 };
+
+function selectedScope() {
+  if (model.scopeMode === "all") return null;
+  if (!model.scopeChoices || (!model.scope.workspaces.length && !Object.keys(model.scope.projects).length)) {
+    throw new Error("Select at least one workspace or project before creating an invitation.");
+  }
+  return structuredClone(model.scope);
+}
+
+function scopeSummary(scope) {
+  if (scope === null) return "All workspaces and projects";
+  return model.scopeChoices.flatMap((workspace) => {
+    const label = workspace.label || workspace.workspaceId;
+    return scope.workspaces.includes(workspace.workspaceId) ? [`${label} · All projects`]
+      : workspace.projects.filter((project) => scope.projects[workspace.workspaceId]?.includes(project.name))
+        .map((project) => `${label} / ${project.label || project.name}`);
+  }).join("\n");
+}
+
+function loadScopeChoices(choices) {
+  model.scopeChoices = null;
+  $("scope-items").replaceChildren();
+  if (!Array.isArray(choices) || choices.length > 128) return;
+  let projectCount = 0;
+  const ids = new Set();
+  for (const workspace of choices) {
+    if (!workspace || typeof workspace.workspaceId !== "string" || !workspace.workspaceId
+      || ids.has(workspace.workspaceId) || !Array.isArray(workspace.projects)) return;
+    ids.add(workspace.workspaceId);
+    projectCount += workspace.projects.length;
+    if (projectCount > 512) return;
+    const names = new Set();
+    for (const project of workspace.projects) {
+      if (!project || typeof project.name !== "string" || !project.name || names.has(project.name)) return;
+      names.add(project.name);
+    }
+  }
+  model.scopeChoices = choices;
+  model.scope.workspaces = model.scope.workspaces.filter((id) => ids.has(id));
+  for (const id of Object.keys(model.scope.projects)) {
+    const workspace = choices.find((entry) => entry.workspaceId === id);
+    const names = model.scope.projects[id].filter((name) => workspace?.projects.some((entry) => entry.name === name));
+    if (names.length) model.scope.projects[id] = names;
+    else delete model.scope.projects[id];
+  }
+  for (const workspace of choices) {
+    const group = document.createElement("div");
+    const label = document.createElement("label");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.dataset.workspace = workspace.workspaceId;
+    label.append(checkbox, document.createTextNode(`${workspace.label || workspace.workspaceId} · All projects`));
+    group.append(label);
+    const projects = document.createElement("div");
+    projects.className = "pairing-scope-projects";
+    for (const project of workspace.projects) {
+      const projectLabel = document.createElement("label");
+      const projectCheckbox = document.createElement("input");
+      projectCheckbox.type = "checkbox";
+      projectCheckbox.dataset.workspace = workspace.workspaceId;
+      projectCheckbox.dataset.project = project.name;
+      projectLabel.append(projectCheckbox, document.createTextNode(project.label || project.name));
+      projects.append(projectLabel);
+    }
+    group.append(projects);
+    $("scope-items").append(group);
+  }
+}
 
 async function request(path, body = null) {
   const response = await api.invoke("request", path, body);
@@ -36,6 +105,8 @@ async function update(create) {
   render();
   try {
     const body = model.supportsRoutes ? { route: model.route } : {};
+    const scope = create ? selectedScope() : null;
+    if (create && model.scopeChoices !== null) body.scope = scope;
     const result = await request(create ? "device/invite" : "device/pairing", create ? body : null);
     if (create) {
       const { invitation, invitationId, expiresAt } = result;
@@ -46,12 +117,14 @@ async function update(create) {
       if (preview.error) throw new Error(preview.error);
       Object.assign(model, {
         invitation, preview, expiresAt, status: "pending", invitationID: invitationId, enabled: true,
+        invitationScope: scopeSummary(scope),
       });
       poll(invitationId);
     } else {
       if (typeof result.enabled !== "boolean") {
         throw new Error("Update the host to a version that supports device pairing.");
       }
+      loadScopeChoices(result.scopeChoices);
       model.supportsRoutes = Array.isArray(result.routes);
       const routes = model.supportsRoutes ? result.routes : result.enabled
         ? [{ route: result.networkMode === "external" ? "direct" : "bridge", origin: result.origin }] : [];
@@ -113,6 +186,23 @@ function render() {
   $("route-choice").hidden = completed || Boolean(preview) || !model.supportsRoutes;
   $("route").value = model.route ?? "direct";
   $("route").disabled = working;
+  $("scope-mode").value = model.scopeMode;
+  $("scope-mode").disabled = working;
+  $("scope-mode").querySelector('[value="selected"]').disabled = model.scopeChoices === null;
+  $("scope-items").hidden = model.scopeMode !== "selected";
+  const scopeEmpty = model.scopeMode === "selected"
+    && (!model.scopeChoices || (!model.scope.workspaces.length && !Object.keys(model.scope.projects).length));
+  $("scope-empty").hidden = !scopeEmpty;
+  $("scope-help").textContent = model.scopeChoices === null
+    ? "Update this host to select a restricted pairing scope."
+    : model.scopeMode === "all" ? "Includes current and future workspaces and projects."
+      : "A workspace allows all its current and future projects. Individual projects allow only those projects.";
+  for (const checkbox of $("scope-items").querySelectorAll("input")) {
+    const wholeWorkspace = model.scope.workspaces.includes(checkbox.dataset.workspace);
+    checkbox.checked = wholeWorkspace || Boolean(model.scope.projects[checkbox.dataset.workspace]?.includes(checkbox.dataset.project));
+    checkbox.disabled = working || (Boolean(checkbox.dataset.project) && wholeWorkspace);
+  }
+  $("invitation-scope").textContent = model.invitationScope;
   $("route-help").textContent = model.route === "bridge"
     ? "Create a single-use invitation to reach this host across networks through its sendnix bridge."
     : "Create a single-use invitation to reach this host directly on your local network. No bridge is needed.";
@@ -154,14 +244,41 @@ function render() {
   $("close").disabled = working;
   $("working").hidden = !working;
   $("action").hidden = completed;
-  $("action").disabled = working;
+  $("action").disabled = working || (!preview && model.canInvite && scopeEmpty);
   $("action").textContent = model.canInvite ? (model.invitation ? "New invitation" : "Create invitation") : "Check again";
 }
 
 $("copy").addEventListener("click", () => api.invoke("copy", model.invitation));
 $("share").addEventListener("click", () => api.invoke("share", model.invitation));
 $("close").addEventListener("click", () => api.invoke("close"));
-$("action").addEventListener("click", () => update(model.canInvite));
+$("action").addEventListener("click", () => {
+  if (model.preview) {
+    Object.assign(model, { invitation: "", invitationID: "", preview: null, status: "pending", failure: null });
+    update(false);
+  } else update(model.canInvite);
+});
+$("scope-mode").addEventListener("change", () => {
+  model.scopeMode = $("scope-mode").value;
+  render();
+});
+$("scope-items").addEventListener("change", (event) => {
+  const { workspace, project } = event.target.dataset;
+  if (!workspace) return;
+  if (project) {
+    const names = new Set(model.scope.projects[workspace] ?? []);
+    if (event.target.checked) names.add(project);
+    else names.delete(project);
+    if (names.size) model.scope.projects[workspace] = [...names];
+    else delete model.scope.projects[workspace];
+  } else {
+    model.scope.workspaces = model.scope.workspaces.filter((id) => id !== workspace);
+    if (event.target.checked) {
+      model.scope.workspaces.push(workspace);
+      delete model.scope.projects[workspace];
+    }
+  }
+  render();
+});
 $("route").addEventListener("change", () => {
   model.route = $("route").value;
   model.canInvite = false;

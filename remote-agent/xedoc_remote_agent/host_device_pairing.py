@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from .host_gui_config import HostGuiConfig, _write_file
+from .host_pairing_scope import normalize_scope
 
 
 class HostDevicePairing:
@@ -57,6 +58,11 @@ class HostDevicePairing:
                 "CREATE TABLE IF NOT EXISTS devices "
                 "(fingerprint TEXT PRIMARY KEY, name TEXT, expires REAL);"
             )
+            connection.execute("BEGIN IMMEDIATE")
+            for table in ("invite", "devices"):
+                columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+                if "scope" not in columns:
+                    connection.execute(f"ALTER TABLE {table} ADD COLUMN scope TEXT")
 
     @contextmanager
     def _connect(self):
@@ -109,8 +115,10 @@ class HostDevicePairing:
         return self.invite_details(config, server_ca)["invitation"]
 
     def invite_details(
-        self, config: HostGuiConfig, server_ca: Path, *, route: str | None = None
+        self, config: HostGuiConfig, server_ca: Path, *, route: str | None = None,
+        scope=None,
     ) -> dict:
+        scope = normalize_scope(scope)
         config.validate()
         if route not in (None, "direct", "bridge"):
             raise ValueError("Expected a direct or bridge pairing route")
@@ -133,8 +141,8 @@ class HostDevicePairing:
         expires = int(time.time()) + 600
         with self._connect() as connection:
             connection.execute(
-                "INSERT OR REPLACE INTO invite VALUES (1, ?, ?)",
-                (digest, expires),
+                "INSERT OR REPLACE INTO invite (id, digest, expires, scope) VALUES (1, ?, ?, ?)",
+                (digest, expires, json.dumps(scope)),
             )
         value = {
             "version": 1, "origin": config.origin, "token": token,
@@ -145,7 +153,7 @@ class HostDevicePairing:
             ).decode(),
         }
         invitation = base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip("=")
-        return {"invitation": invitation, "invitationId": digest, "expiresAt": expires}
+        return {"invitation": invitation, "invitationId": digest, "expiresAt": expires, "scope": scope}
 
     def invitation_status(self, invitation_id: str) -> dict:
         if (
@@ -155,7 +163,7 @@ class HostDevicePairing:
         ):
             raise ValueError("Expected an invitation ID")
         with self._connect() as connection:
-            row = connection.execute("SELECT digest, expires FROM invite WHERE id=1").fetchone()
+            row = connection.execute("SELECT digest, expires, scope FROM invite WHERE id=1").fetchone()
         if row is None or not secrets.compare_digest(row[0], invitation_id):
             status = "replaced"
         elif row[1] == 0:
@@ -194,7 +202,7 @@ class HostDevicePairing:
         expires = now + timedelta(days=90)
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            row = connection.execute("SELECT digest, expires FROM invite WHERE id=1").fetchone()
+            row = connection.execute("SELECT digest, expires, scope FROM invite WHERE id=1").fetchone()
             if (
                 row is None or row[1] <= time.time()
                 or not secrets.compare_digest(row[0], hashlib.sha256(token.encode()).hexdigest())
@@ -220,8 +228,8 @@ class HostDevicePairing:
             )
             der = certificate.public_bytes(serialization.Encoding.DER)
             connection.execute(
-                "INSERT INTO devices VALUES (?, ?, ?)",
-                (hashlib.sha256(der).hexdigest(), name, expires.timestamp()),
+                "INSERT INTO devices (fingerprint, name, expires, scope) VALUES (?, ?, ?, ?)",
+                (hashlib.sha256(der).hexdigest(), name, expires.timestamp(), row[2]),
             )
             connection.execute("UPDATE invite SET expires=0 WHERE id=1")
         return {"certificate": base64.b64encode(der).decode()}
@@ -234,6 +242,21 @@ class HostDevicePairing:
                 "SELECT 1 FROM devices WHERE fingerprint=? AND expires>?",
                 (hashlib.sha256(certificate).hexdigest(), time.time()),
             ).fetchone() is not None
+
+    def scope(self, certificate: bytes):
+        if not certificate:
+            raise PermissionError("Paired device certificate required")
+        return self.scope_for_fingerprint(hashlib.sha256(certificate).hexdigest())
+
+    def scope_for_fingerprint(self, fingerprint: str):
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT scope FROM devices WHERE fingerprint=? AND expires>?",
+                (fingerprint, time.time()),
+            ).fetchone()
+        if row is None:
+            raise PermissionError("Paired device certificate required")
+        return normalize_scope(json.loads(row[0]) if row[0] is not None else None)
 
     def devices(self) -> list[dict]:
         with self._connect() as connection:

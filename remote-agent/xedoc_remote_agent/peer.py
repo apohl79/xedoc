@@ -1297,8 +1297,18 @@ class PeerService:
         return value
 
     def _peer_workspace_list(self, policy: GrantPolicy) -> dict[str, Any]:
+        workspaces = self.catalog.workspaces.snapshot()
         data = [
-            item
+            {
+                **item,
+                "projects": [
+                    name for name in item.get("projects", [])
+                    if policy.permits_project(item["workspaceId"], name)
+                    and policy.permits_path(
+                        workspaces.get(item["workspaceId"]).root / name
+                    )
+                ],
+            }
             for item in self.catalog.workspace_list()
             if isinstance(item, Mapping)
             and isinstance(item.get("workspaceId"), str)
@@ -1622,7 +1632,11 @@ def _project_session(
     if not isinstance(thread_id, str) or not isinstance(cwd, str):
         return None
     workspace = workspaces.workspace_for_path(cwd)
-    if workspace is None or not policy.permits_session(workspace.workspace_id, thread_id):
+    if (
+        workspace is None
+        or not policy.permits_session(workspace.workspace_id, thread_id)
+        or not policy.permits_path(cwd)
+    ):
         return None
     return {
         key: item

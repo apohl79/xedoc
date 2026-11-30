@@ -278,12 +278,22 @@ class PeerSessionOperations:
         if not policy.permits_start(workspace_id):
             raise BrokerError.unauthorized()
         cwd = self._workspaces.resolve_request(params)
+        actual_workspace = self._workspaces.workspace_for_path(cwd)
+        if (
+            actual_workspace is None
+            or not policy.permits_start(actual_workspace.workspace_id)
+            or not policy.permits_path(cwd)
+        ):
+            raise BrokerError.unauthorized()
         stored = self._create(peer_host_id, "session/start", workspace_id)
         try:
             ensure_authorized()
             thread = _thread(self._controller._start_session(str(cwd)))
             thread_id = _thread_id(thread)
-            if self._workspace_id(thread) != workspace_id:
+            if (
+                self._workspace_id(thread) != workspace_id
+                or not policy.permits_path(thread.get("cwd"))
+            ):
                 raise BrokerError.unauthorized()
             self._controller._unsubscribe(thread_id)
             self._complete(
@@ -313,7 +323,11 @@ class PeerSessionOperations:
         try:
             ensure_authorized()
             thread = _thread(self._controller._resume_session(thread_id))
-            if _thread_id(thread) != thread_id or self._workspace_id(thread) != workspace_id:
+            if (
+                _thread_id(thread) != thread_id
+                or self._workspace_id(thread) != workspace_id
+                or not policy.permits_path(thread.get("cwd"))
+            ):
                 raise BrokerError.unauthorized()
             self._controller._unsubscribe(thread_id)
             self._complete(
@@ -368,6 +382,7 @@ class PeerSessionOperations:
                 if (
                     _thread_id(thread) != thread_id
                     or self._workspace_id(thread) != workspace_id
+                    or not policy.permits_path(thread.get("cwd"))
                 ):
                     raise BrokerError.unauthorized()
             with self._lock:
@@ -741,7 +756,10 @@ class PeerSessionOperations:
         if _thread_id(thread) != thread_id:
             raise BrokerError.internal()
         workspace_id = self._workspace_id(thread)
-        if not policy.permits_session(workspace_id, thread_id):
+        if (
+            not policy.permits_session(workspace_id, thread_id)
+            or not policy.permits_path(thread.get("cwd"))
+        ):
             raise BrokerError.unauthorized()
         return thread, workspace_id
 

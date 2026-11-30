@@ -458,8 +458,9 @@ class MessageService:
         workspace = self._workspaces.workspace_for_path(cwd)
         if workspace is None:
             raise BrokerError.unauthorized()
-        if policy is not None and not policy.permits_session(
-            workspace.workspace_id, thread_id
+        if policy is not None and (
+            not policy.permits_session(workspace.workspace_id, thread_id)
+            or not policy.permits_path(cwd)
         ):
             raise BrokerError.unauthorized()
         return _TargetSnapshot(

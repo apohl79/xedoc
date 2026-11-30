@@ -9,14 +9,18 @@ import os
 import threading
 import time
 
+from .host_device_pairing import HostDevicePairing
+from .host_pairing_scope import scope_workspaces
+
 
 class HostAuth:
     def __init__(self, home: Path) -> None:
         self.directory = home / "host-gui"
+        self.home = home
         self.path = self.directory / "users.json"
         self.session_path = self.directory / "sessions.json"
         self.lock = threading.RLock()
-        self.sessions: dict[str, tuple[str, float]] = {}
+        self.sessions: dict[str, tuple] = {}
         self.users = {}
         if self.path.exists():
             if self.path.stat().st_size > 1024 * 1024:
@@ -41,9 +45,9 @@ class HostAuth:
             if stored.get("usersHash") == self._users_hash():
                 now = time.time()
                 self.sessions = {
-                    key: (value[0], value[1])
+                    key: tuple(value)
                     for key, value in stored["sessions"].items()
-                    if value[1] > now and value[0] in self.users
+                    if len(value) in (2, 3) and value[1] > now and value[0] in self.users
                 }
 
     def _persist(self, users: dict) -> None:
@@ -86,13 +90,23 @@ class HostAuth:
     def owner_session(self, token: str = "") -> str:
         with self.lock:
             try:
-                if self.account(token)["username"] == self.owner:
+                session = self.sessions.get(hashlib.sha256(token.encode()).hexdigest(), ())
+                if len(session) == 2 and self.account(token)["username"] == self.owner:
                     return token
             except PermissionError:
                 pass
             return self._create_session(self.owner)
 
-    def _create_session(self, name: str) -> str:
+    def paired_session(self, certificate: bytes, token: str = "") -> str:
+        fingerprint = hashlib.sha256(certificate).hexdigest()
+        with self.lock:
+            session = self.sessions.get(hashlib.sha256(token.encode()).hexdigest(), ())
+            if len(session) == 3 and session[2] == fingerprint:
+                self.account(token)
+                return token
+            return self._create_session(self.owner, device_fingerprint=fingerprint)
+
+    def _create_session(self, name: str, *, device_fingerprint: str | None = None) -> str:
         with self.lock:
             now = time.time()
             self.sessions = {
@@ -102,20 +116,30 @@ class HostAuth:
                 self.sessions.pop(next(iter(self.sessions)))
             token = secrets.token_urlsafe(48)
             self.sessions[hashlib.sha256(token.encode()).hexdigest()] = (
-                name,
-                now + 7 * 24 * 3600,
+                (name, now + 7 * 24 * 3600, device_fingerprint)
+                if device_fingerprint else (name, now + 7 * 24 * 3600)
             )
             self._persist_sessions()
             return token
 
     def account(self, token: str) -> dict:
+        return self.account_for_session_hash(hashlib.sha256(token.encode()).hexdigest())
+
+    def account_for_session_hash(self, key: str) -> dict:
         with self.lock:
-            key = hashlib.sha256(token.encode()).hexdigest()
-            name, deadline = self.sessions.get(key, ("", 0))
+            session = self.sessions.get(key, ("", 0))
+            name, deadline = session[:2]
             if deadline <= time.time() or name not in self.users:
                 self.sessions.pop(key, None)
                 raise PermissionError("Host session required")
             user = self.users[name]
+            if len(session) == 3:
+                scope = HostDevicePairing(self.home).scope_for_fingerprint(session[2])
+                if scope is not None:
+                    return {
+                        "username": session[2], "role": "paired",
+                        "workspaces": sorted(scope_workspaces(scope)), "scope": scope,
+                    }
             return {
                 "username": name,
                 "role": user["role"],

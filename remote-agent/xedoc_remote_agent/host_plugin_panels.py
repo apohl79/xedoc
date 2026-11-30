@@ -16,6 +16,7 @@ from .errors import BrokerError, ErrorCode
 from .host_plugin_composer import declarations as composer_declarations
 from .host_plugin_composer import invoke as invoke_composer
 from .host_plugin_runtime import PanelRuntimePool, RuntimeOpenError, launch_process, stop_process
+from .host_pairing_scope import require_project
 from .workspaces import load_bootstrap_descriptor
 
 
@@ -79,6 +80,7 @@ class HostPluginPanels:
             or account["role"] != "admin" and workspace not in account["workspaces"]
         ):
             raise BrokerError.not_found("Open the session in the host GUI first")
+        require_project(account, workspace, project_name, service=self.workspaces)
         return session
 
     def catalog(self, project, *, plugin_id=None, fresh=False):

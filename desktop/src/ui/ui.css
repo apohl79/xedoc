@@ -114,6 +114,12 @@ input[type="text"], input[type="password"], input[type="url"], select {
 .dialog-page .actions { display: flex; align-items: center; gap: 10px; }
 .dialog-page .actions .spacer { flex: 1; }
 
+.pairing-scope-items { display: flex; flex-direction: column; gap: 12px; max-height: 240px; overflow: auto; }
+.pairing-scope-items label { display: flex; align-items: baseline; gap: 8px; overflow-wrap: anywhere; }
+.pairing-scope-items input { flex: none; }
+.pairing-scope-projects { display: flex; flex-direction: column; gap: 6px; padding: 6px 0 0 26px; }
+.pairing-scope-summary { white-space: pre-line; }
+
 html[data-platform="darwin"] .dialog-page {
   --background: #222;
   --surface: #333;
