@@ -18,6 +18,7 @@
   <script src="/browser-automation.js" defer></script>
   <script src="/terminals.js" defer></script>
   <script src="/host.js" defer></script>
+  <script src="/sidebar-menu.js" defer></script>
 </head>
 <body>
   <p id="notice" role="status" hidden></p>
@@ -27,11 +28,11 @@
   <main id="host-view" hidden>
     <button id="sidebar-toggle" title="Toggle sidebar" aria-label="Toggle sidebar" aria-expanded="true">☰</button>
     <aside id="sidebar" aria-label="Workspaces and projects">
-      <div class="sidebar-brand"><div class="sidebar-brand-label"><strong aria-label="Xedoc"><svg class="brand-mark" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="m16 3.5-6 6.5 6 6.5" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 3.5 10 10l-6 6.5" stroke="var(--brand)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>edoc</strong><button id="host-name-button" class="host-name-button" type="button" aria-haspopup="dialog" aria-controls="hosts-dialog" aria-expanded="false" hidden></button></div><button id="sidebar-lock" title="Allow sidebar to auto-hide" aria-label="Allow sidebar to auto-hide" aria-pressed="true">⇥</button></div>
-      <nav id="navigation" hidden>
-        <button id="update-button" title="Updates" aria-label="Updates" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 16V3m-5 5 5-5 5 5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg></button>
-        <button id="settings-button" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M1 14h6m2-6h6m2 8h6"/></svg></button>
-      </nav>
+      <div class="sidebar-brand"><div class="sidebar-brand-label"><strong aria-label="Xedoc"><svg class="brand-mark" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="m16 3.5-6 6.5 6 6.5" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 3.5 10 10l-6 6.5" stroke="var(--brand)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>edoc</strong><button id="host-name-button" class="host-name-button" type="button" aria-haspopup="dialog" aria-controls="hosts-dialog" aria-expanded="false" hidden></button></div><button id="navigation" type="button" title="Host actions" aria-label="Host actions" popovertarget="sidebar-menu" aria-haspopup="menu" aria-controls="sidebar-menu" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M1 14h6m2-6h6m2 8h6"/></svg></button></div>
+      <div id="sidebar-menu" popover="auto" role="menu" aria-label="Host actions">
+        <button id="update-button" type="button" role="menuitem" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 16V3m-5 5 5-5 5 5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg><span>Updates</span></button>
+        <button id="settings-button" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51v.17a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H20a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-.51 2z"/></svg><span>Settings</span></button>
+      </div>
       <div class="section-title workspace-sidebar-title"><h2>Workspaces</h2><button id="add-workspace" title="Add workspace" aria-label="Add workspace" hidden>＋</button></div>
       <div id="workspaces"></div>
       <div class="section-title project-sidebar-title"><h2>Projects</h2><div class="project-sidebar-actions"><button id="search-projects" title="Search projects" aria-label="Search projects" aria-expanded="false"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="6.5" cy="6.5" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m10 10 3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button><button id="instant-chat" type="button" title="Instant chat" aria-label="Instant chat" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m13 2-9 12h7l-1 8 10-12h-7z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button id="new-project" title="Add project" aria-label="Add project">＋</button></div></div>

@@ -16,11 +16,13 @@
     if (location.protocol === "http:" && logout) logout.hidden = true;
     const username = event.detail?.username || document.getElementById("identity")?.textContent;
     if (username) send({ kind: "authenticated", username });
-    const navigation = document.getElementById("navigation");
+    const navigation = document.getElementById("sidebar-menu");
     if (navigation && !document.getElementById("native-pair-device")) {
       const button = document.createElement("button");
       button.id = "native-pair-device";
-      button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="5"/><path d="m11.5 11.5 9 9m-3-3 3-3m-6 0 3-3"/></svg>';
+      button.type = "button";
+      button.setAttribute("role", "menuitem");
+      button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="5"/><path d="m11.5 11.5 9 9m-3-3 3-3m-6 0 3-3"/></svg><span>Pair device</span>';
       button.title = "Pair another device with this host";
       button.setAttribute("aria-label", "Pair device");
       button.addEventListener("click", () => send({ kind: "pairDevice" }));
@@ -31,7 +33,8 @@
     const style = document.createElement("style");
     style.textContent = `
       #sidebar .sidebar-brand { padding-left: 76px; }
-      #sidebar .sidebar-brand strong { font-size: 0; }
+      #sidebar .sidebar-brand strong { display: none; }
+      #sidebar #host-name-button { padding-left: 0; }
       #sidebar .brand-mark { display: none; }
       #host-view { padding-left: 222px; }
       #sidebar { left: 2px; transform: translateX(calc(-100% - 2px)); }

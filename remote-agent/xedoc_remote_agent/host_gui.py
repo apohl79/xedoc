@@ -525,6 +525,7 @@ class HostHandler(BaseHTTPRequestHandler):
             if self.command == "GET" and path in (
                 "/",
                 "/host.js",
+                "/sidebar-menu.js",
                 "/activity.js",
                 "/updates.js",
                 "/plugin-panels.js",
@@ -545,6 +546,7 @@ class HostHandler(BaseHTTPRequestHandler):
                 asset = {
                     "/": "host.html",
                     "/host.js": "host.js",
+                    "/sidebar-menu.js": "sidebar-menu.js",
                     "/activity.js": "activity.js",
                     "/updates.js": "updates.js",
                     "/plugin-panels.js": "plugin-panels.js",
@@ -565,6 +567,7 @@ class HostHandler(BaseHTTPRequestHandler):
                 kind = {
                     "/": "text/html; charset=utf-8",
                     "/host.js": "text/javascript",
+                    "/sidebar-menu.js": "text/javascript",
                     "/activity.js": "text/javascript",
                     "/updates.js": "text/javascript",
                     "/plugin-panels.js": "text/javascript",

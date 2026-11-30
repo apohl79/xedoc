@@ -349,6 +349,7 @@
   }
 
   function setSidebarOpen(open) {
+    if (!open && byId("sidebar-menu").matches(":popover-open")) return;
     const hostView = byId("host-view");
     hostView.classList.toggle("sidebar-open", open);
     hostView.classList.toggle("sidebar-hidden", !sidebarLocked);
@@ -362,10 +363,6 @@
     } catch {
       // Keep the current session usable when browser storage is unavailable.
     }
-    const button = byId("sidebar-lock");
-    button.setAttribute("aria-pressed", String(locked));
-    button.title = locked ? "Allow sidebar to auto-hide" : "Keep sidebar visible";
-    button.setAttribute("aria-label", button.title);
     const toggle = byId("sidebar-toggle");
     toggle.title = locked ? "Hide sidebar" : "Keep sidebar visible";
     toggle.setAttribute("aria-label", toggle.title);
@@ -382,8 +379,10 @@
     if (!sidebarLocked && !byId("sidebar").contains(event.relatedTarget)
       && !byId("sidebar").matches(":hover")) setSidebarOpen(false);
   });
-  byId("sidebar-lock").addEventListener("click", () => {
-    setSidebarLocked(!sidebarLocked);
+  byId("sidebar-menu").addEventListener("toggle", (event) => {
+    if (event.newState === "closed" && !sidebarLocked
+      && !byId("sidebar").contains(document.activeElement)
+      && !byId("sidebar").matches(":hover")) setSidebarOpen(false);
   });
 
   function notice(message = "") {
