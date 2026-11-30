@@ -67,9 +67,9 @@
       </div>
       <div class="stack scroll">
         <div class="stack" data-step="0">
-          <p>Pair directly on the same local network, or use a sendnix bridge across networks. Pairing also connects your agents; internal direct browser access still only needs sign-in.</p>
+          <p>Pair directly on the same local network, or use a sendnix bridge across networks. Pairing also connects your agents; no account login is needed.</p>
           <h2>On a trusted computer connected to the host</h2>
-          <p>In Xedoc, open the host and sign in as an administrator. Choose File → Pair Device… and create an invitation.</p>
+          <p>In Xedoc, open the host on its own computer or an already-paired device. Choose File → Pair Device… and create an invitation.</p>
           <p>If you only have terminal access to the host, run this command there:</p>
           <p class="mono selectable">xedoc-remote-agentd host-gui pair-device</p>
           <p>In Pair Device, choose Local network for a direct invitation with no bridge. Enable LAN HTTPS on both hosts with host-gui setup so their agents can reach each other.</p>
@@ -99,7 +99,7 @@
         <div class="stack" data-step="3">
           <h2>This device and its agents are paired</h2>
           <p id="paired-origin" class="selectable"></p>
-          <p>On this device: connect, then sign in with your host account. No certificate installation is needed.</p>
+          <p>On this device: connect to the host. No account login or certificate installation is needed.</p>
         </div>
         <div id="pairing-failure" class="stack" hidden>
           <p class="failure"></p>

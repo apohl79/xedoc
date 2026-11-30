@@ -31,7 +31,7 @@ from .host_ca import (
 )
 from .host_ca_discovery import HostCADiscovery, discover_shared_cas
 from .host_gui_bonjour import HostGuiBonjour
-from .host_gui_discovery import HostGuiDiscovery, discover_host_guis
+from .host_gui_discovery import HostGuiDiscovery
 from .host_gui_config import HostGuiConfig
 from .host_gui_bridge import HostBridgeAccess, load_bridge_config
 from .host_gui_local import LocalHostAccess
@@ -77,9 +77,7 @@ class HostServer(ThreadingHTTPServer):
         tls_config = tls_config or HostGuiConfig.load(home)
         if tls_config.origin != origin:
             raise ValueError("Running TLS configuration must match the Host GUI origin")
-        self.requires_device_pairing = (
-            tls_config.network_mode == "external" or tls_config.tls_client_ca is not None
-        )
+        self.requires_device_pairing = True
         tls_config = network_tls_config(tls_config, home)
         self.tls_config = tls_config
         self.tls_context = tls_config.create_tls_context()
@@ -100,8 +98,6 @@ class HostServer(ThreadingHTTPServer):
         self.pins = HostPins(home)
         self.ca = HostCA(home)
         self.updates = HostUpdates(home)
-        if not self.auth.users:
-            raise ValueError("Run host-gui setup before serving")
         self.workspaces = HostWorkspaces(
             home,
             bootstrap_path=bootstrap_path,
@@ -271,22 +267,6 @@ class HostGuiService:
         self.thread: threading.Thread | None = None
 
     def start(self) -> bool:
-        auth = HostAuth(self.home)
-        local_only = self.config.listen_address in ("127.0.0.1", "::1", "localhost")
-        if (
-            os.name == "nt"
-            and not auth.users
-            and self.config.origin.startswith("http://")
-            and local_only
-        ):
-            auth.save_user(
-                "local-desktop",
-                "admin",
-                [],
-                secrets.token_urlsafe(64),
-            )
-        if not auth.users:
-            return False
         server = HostServer(
             (self.config.listen_address, self.config.port),
             self.config.origin,
@@ -423,24 +403,39 @@ class HostHandler(BaseHTTPRequestHandler):
                 if self.command == "GET" and self.path == "/" and secrets.compare_digest(
                     authorization, f"Bearer {local_token}"
                 ):
-                    self.local_session_cookie = self.server.auth.local_login()
+                    self.local_session_cookie = self.server.auth.owner_session()
                 elif not local_browser and not path.startswith("/plugin-ui/"):
                     cookies = SimpleCookie(self.headers.get("Cookie", ""))
                     token = cookies["xedoc_host"].value if "xedoc_host" in cookies else ""
                     self.server.auth.account(token)
             pairing = self.server.device_pairing
             enrollment = self.command == "POST" and self.path == "/api/device/enroll"
+            ca_enrollment = (
+                self.server.tls_config.network_mode == "internal"
+                and not getattr(self.server, "bridge_only", False)
+                and self.command == "POST"
+                and path in ("/api/ca/enroll", "/api/ca/enroll/discovered")
+            )
             agent_request = self.command == "POST" and path == "/api/agent"
-            if pairing is not None and not enrollment and not agent_request:
+            if pairing is not None and not enrollment and not ca_enrollment and not agent_request:
                 certificate = (
                     self.connection.getpeercert(binary_form=True)
                     if isinstance(self.connection, ssl.SSLSocket) else None
                 )
-                if (
-                    self.server.requires_device_pairing or certificate is not None
-                ) and not pairing.allowed(certificate):
+                if not pairing.allowed(certificate):
                     self.reply(403, {"error": "Paired device certificate required"})
                     return
+            elif local_token is None and not enrollment and not ca_enrollment and not agent_request:
+                self.reply(403, {"error": "Use paired HTTPS or this computer's local access"})
+                return
+            if local_token is None and not enrollment and not ca_enrollment and not agent_request and (
+                path == "/" or path.startswith("/api/") and path != "/api/host-info"
+            ):
+                cookies = SimpleCookie(self.headers.get("Cookie", ""))
+                token = cookies["xedoc_host"].value if "xedoc_host" in cookies else ""
+                owner_token = self.server.auth.owner_session(token)
+                if owner_token != token:
+                    self.local_session_cookie = owner_token
             if path.startswith("/plugin-ui/"):
                 proxy_plugin_panel(self, self.server.plugin_panels, path, parsed.query)
                 return
@@ -474,7 +469,7 @@ class HostHandler(BaseHTTPRequestHandler):
                     raise ValueError("Expected JSON object")
             if local_browser:
                 self.connection.settimeout(125)
-                local_login = self.server.auth.local_login()
+                local_login = self.server.auth.owner_session()
                 try:
                     account = self.server.auth.account(local_login)
                 finally:
@@ -586,12 +581,6 @@ class HostHandler(BaseHTTPRequestHandler):
                     )).hexdigest() if self.server.secure else "",
                 })
                 return
-            if self.command == "POST" and path == "/api/login":
-                token = self.server.auth.login(
-                    body.get("username"), body.get("password"), self.client_address[0]
-                )
-                self.reply(200, {"ok": True}, cookie=token)
-                return
             if self.command == "GET" and path == "/ca.crt":
                 self.reply(
                     200,
@@ -642,7 +631,9 @@ class HostHandler(BaseHTTPRequestHandler):
                 )
                 return
             cookies = SimpleCookie(self.headers.get("Cookie", ""))
-            token = cookies["xedoc_host"].value if "xedoc_host" in cookies else ""
+            token = getattr(self, "local_session_cookie", None) or (
+                cookies["xedoc_host"].value if "xedoc_host" in cookies else ""
+            )
             if self.command == "POST" and path == "/api/push/unregister":
                 self.server.push.unregister(body.get("subscriptionId"), token)
                 self.reply(200, {"registered": False})
@@ -660,25 +651,23 @@ class HostHandler(BaseHTTPRequestHandler):
                 self.reply(200, {"registered": True})
                 return
             if self.command == "GET" and path == "/api/hosts/discover":
-                try:
-                    hosts = discover_host_guis(
-                        current_origin=self.server.origin_for_authority(authority)
-                    )
-                except OSError:
-                    logging.exception("Host GUI LAN discovery failed")
-                    self.reply(
-                        503,
-                        {
-                            "error": "LAN discovery unavailable; check network interfaces and UDP port 43391"
-                        },
-                    )
-                    return
+                from .ipc import LocalIpcClient
+
+                client = LocalIpcClient(
+                    xedoc_home=service.home,
+                    max_message_bytes=64 * 1024,
+                    max_result_bytes=64 * 1024,
+                )
+                hosts = client.call("host/list", {})["data"]
                 self.reply(
                     200,
                     {
                         "hosts": [
-                            {"hostname": host.hostname, "origin": host.origin}
+                            {"hostname": host.get("hostname") or host["hostId"],
+                             "origin": host["endpoint"]}
                             for host in hosts
+                            if host["status"] == "paired"
+                            and host["endpoint"].startswith("https://")
                         ]
                     },
                 )
@@ -711,13 +700,6 @@ class HostHandler(BaseHTTPRequestHandler):
                     raise ValueError("Terminal ID is required")
                 self.server.terminals.close(account["username"], terminal_id)
                 self.reply(200, {"ok": True})
-                return
-            if self.command == "POST" and path == "/api/logout":
-                self.server.auth.logout(token)
-                self.server.session_guis.close(account["username"])
-                self.server.terminals.close(account["username"])
-                self.server.plugin_panels.close(account["username"])
-                self.reply(200, {"ok": True}, cookie="")
                 return
             if self.command == "GET" and path == "/api/state":
                 state = service.snapshot()
@@ -1277,9 +1259,6 @@ class HostHandler(BaseHTTPRequestHandler):
                 self.server.updates.input(body.get("data"))
                 self.reply(200, {"ok": True})
                 return
-            if self.command == "GET" and path == "/api/users":
-                self.reply(200, {"users": self.server.auth.public_users()})
-                return
             if self.command == "GET" and path == "/api/browse":
                 self.reply(
                     200,
@@ -1295,35 +1274,6 @@ class HostHandler(BaseHTTPRequestHandler):
                 self.server.session_guis.close(workspace_id=workspace_id)
                 self.server.terminals.close(workspace_id=workspace_id)
                 self.server.plugin_panels.close(workspace_id=workspace_id)
-            elif self.command == "POST" and path == "/api/user/save":
-                assignments = body.get("workspaces", [])
-                known = {
-                    entry["workspaceId"] for entry in service.snapshot()["workspaces"]
-                }
-                if not isinstance(assignments, list) or any(
-                    value not in known for value in assignments
-                ):
-                    raise ValueError("Unknown workspace assignment")
-                self.server.auth.save_user(
-                    body.get("username"),
-                    body.get("role"),
-                    assignments,
-                    body.get("password", ""),
-                )
-                # Closes terminals the saved role and assignments no longer allow.
-                self.server.terminals.list(
-                    {
-                        "username": body.get("username"),
-                        "role": body.get("role"),
-                        "workspaces": assignments,
-                    }
-                )
-            elif self.command == "POST" and path == "/api/user/remove":
-                username = body.get("username")
-                self.server.auth.delete_user(username)
-                if isinstance(username, str):
-                    self.server.terminals.close(username)
-                    self.server.pins.remove_user(username)
             else:
                 self.reply(404, {"error": "Not found"})
                 return
@@ -1412,22 +1362,6 @@ def main(argv=None) -> int:
         return 0
     if args.action == "setup":
         previous_config = HostGuiConfig.load(args.xedoc_home)
-        auth = HostAuth(args.xedoc_home)
-        if auth.users:
-            print("Host GUI administrator is already configured.")
-            reconfigure = input("Configure its listener settings? [y/N]: ").strip()
-            if reconfigure.casefold() not in ("y", "yes"):
-                return 0
-        else:
-            username = input("Administrator username: ").strip()
-            password = getpass.getpass("Password (at least 6 characters): ")
-            if password != getpass.getpass("Confirm password: "):
-                parser.error("Passwords do not match")
-            try:
-                auth.save_user(username, "admin", [], password)
-            except ValueError as error:
-                parser.error(str(error))
-
         remote_access = input(
             "Enable remote access over HTTPS on your private network? [y/N]: "
         ).strip()
@@ -1581,35 +1515,18 @@ def main(argv=None) -> int:
                 )
                 config.create_tls_context()
             else:
-                if previous_config.tls_client_ca is not None:
-                    raise ValueError("Paired device access requires HTTPS")
                 config = replace(
                     HostGuiConfig.local_only(),
                     instant_chat_directory=previous_config.instant_chat_directory,
-                    network_mode=previous_config.network_mode,
                 )
             config.save(args.xedoc_home)
         except (OSError, ValueError, ssl.SSLError) as error:
             parser.error(str(error))
 
         print(f"Host GUI configured for {config.origin}.")
-        if remote_access.casefold() in ("y", "yes") and ca_cert:
-            print(
-                "HTTPS certificate generated. To avoid browser security warnings, "
-                "install this public CA certificate as trusted on each client:"
-            )
-            print(f"  {ca_cert}")
-            print(f"CA SHA-256: {HostCA(args.xedoc_home).fingerprint()}")
-            print(f"Client trust/download page: {config.origin}/trust")
-            if (args.xedoc_home / "host-gui" / "ca-key.pem").exists():
-                print(
-                    "To enroll another LAN host, run: xedoc-remote-agentd host-gui invite"
-                )
-            print(
-                "Trusting this private CA lets it issue certificates for any "
-                "hostname; keep host-gui/ca-key.pem private. Existing CA "
-                "material is reused when reconfiguring the listener."
-            )
+        if remote_access.casefold() in ("y", "yes"):
+            print("Pair each device from Pair Device on this host, or run "
+                  "`xedoc-remote-agentd host-gui pair-device`. No user login is required.")
         return 0
     origin = urlsplit(args.origin or "")
     if (

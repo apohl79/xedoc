@@ -33,7 +33,7 @@ struct PairDeviceView: View {
                     if status == "completed" {
                         Label("The host accepted the device", systemImage: "checkmark.shield")
                             .font(.headline)
-                        Text("On the other device: finish saving the pairing, tap Connect to host, then sign in with your host account. No certificate profile is needed in Settings.")
+                        Text("On the other device: finish saving the pairing and tap Connect to host. No account login or certificate profile is needed.")
                     } else if let preview {
                         Text("On the iPhone, iPad, or other Mac: open Xedoc → Hosts → Pair a host. Choose I have an invitation, paste the invitation, then choose Verify host.")
                         HStack {
@@ -95,7 +95,7 @@ struct PairDeviceView: View {
                     }
                     if let failure {
                         Text(failure).foregroundStyle(.red).font(.callout)
-                        Text("For this Mac’s host, connect using This Mac in Hosts. For another host, sign in as an administrator and retry.")
+                        Text("For this Mac’s host, connect using This Mac in Hosts. For another host, connect using an existing pairing and retry.")
                             .font(.callout)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -197,7 +197,7 @@ struct PairDeviceView: View {
         }
         let encoded = try body.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
         let value = try await connection.webView.callAsyncJavaScript("""
-            if (location.origin !== origin) throw new Error("Open and sign in to the host first.");
+            if (location.origin !== origin) throw new Error("Connect to the paired host first.");
             const response = await fetch("/api/" + path, {
               method: body === null ? "GET" : "POST",
               credentials: "same-origin", redirect: "error",
@@ -210,7 +210,7 @@ struct PairDeviceView: View {
             if (!response.ok) {
               let message;
               try { message = JSON.parse(text).error; } catch {}
-              return JSON.stringify({error: message || "Sign in as an administrator and update the host if needed."});
+              return JSON.stringify({error: message || "Reconnect using This Mac or an existing pairing, and update the host if needed."});
             }
             return text;
             """, arguments: ["origin": HostDevicePairing.origin(connection.url), "path": path,

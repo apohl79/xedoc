@@ -11,10 +11,10 @@ pnpm --filter xedoc-desktop run dist:mac
 ```
 
 Choose a host or enter its HTTPS origin. Hosts… (`⌘N`) opens discovery without
-disconnecting existing windows. Authenticated hosts reopen on launch; without a
-saved login, discovery opens first. Each origin has its own persistent website
+disconnecting existing windows. Connected hosts reopen on launch; otherwise the
+paired-host list opens first. Each origin has its own persistent website
 data store, including when hosts share a hostname but use different ports.
-Certificates use normal system trust; discovery does not grant trust.
+Paired connections pin the host certificate; listing a host does not grant trust.
 Host windows have edge-to-edge session tabs, native window controls, and no
 browser toolbar. Reload Host (`⌘R`) reloads the active connection. New Tab
 (`⌘T`) opens the session “+” menu with its first entry selected; use the arrow
@@ -29,7 +29,7 @@ The size is shared by all windows and remembered across launches.
 On first Electron launch, safe saved host origins and the selected
 workspace/project/session are imported from the old app's preferences, without
 overwriting existing Electron settings. Cookies, WebKit data, and device keys or
-certificates are not imported. Website and host sign-in may be needed again;
+certificates are not imported. Website sign-in may be needed again;
 previously paired remote hosts need a new pairing. Same-Mac access remains
 login-free through the local Host GUI.
 
@@ -45,8 +45,8 @@ PNG/JPEG/GIF/WebP data. Previews are bounded and open in the image viewer.
 Remote image URLs are not fetched automatically.
 
 Allow notifications when connecting. Input/approval and turn-end alerts contain
-only host/project names. Clicking an alert opens its exact session, after
-sign-in if needed. An alert cannot navigate a different account. Notifications
+only host/project names. Clicking an alert opens its exact session through
+the host pairing. Notifications
 require the app to remain running and an updated host with the native routing
 bridge; quitting the app stops local notifications.
 

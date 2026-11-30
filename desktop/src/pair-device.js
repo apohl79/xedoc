@@ -8,11 +8,11 @@ const { canonicalOrigin } = require("./urls");
 
 const paths = new Set(["device/pairing", "device/bridge-setup", "device/invite", "device/pairing-status"]);
 
-// Same request the macOS app evaluates in the signed-in host page when this is not the local host.
+// Same request the macOS app evaluates in the paired host page when this is not the local host.
 function pageRequest(origin, apiPath, body) {
   return `(async () => {
     const origin = ${JSON.stringify(origin)}, path = ${JSON.stringify(apiPath)}, body = ${JSON.stringify(body)};
-    if (location.origin !== origin) throw new Error("Open and sign in to the host first.");
+    if (location.origin !== origin) throw new Error("Connect to the paired host first.");
     const response = await fetch("/api/" + path, {
       method: body === null ? "GET" : "POST",
       credentials: "same-origin", redirect: "error",
@@ -25,7 +25,7 @@ function pageRequest(origin, apiPath, body) {
     if (!response.ok) {
       let message;
       try { message = JSON.parse(text).error; } catch {}
-      return JSON.stringify({error: message || "Sign in as an administrator and update the host if needed."});
+      return JSON.stringify({error: message || "Reconnect using this computer's local connection or an existing pairing, and update the host if needed."});
     }
     return text;
   })()`;

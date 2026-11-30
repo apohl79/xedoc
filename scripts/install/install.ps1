@@ -804,7 +804,7 @@ try {
 
     Initialize-HostPush
     Initialize-RemoteAgent
-    Step "Skipping NAT bridge connector setup: automatic setup supports macOS and Linux only. Direct host login is unchanged."
+    Step "Skipping NAT bridge connector setup: automatic setup supports macOS and Linux only. Direct host pairing is unchanged."
 
     if (-not $IsExperimental) { Write-AutostartSummary }
     Write-Host "Xedoc CLI $releaseVersion installed successfully."

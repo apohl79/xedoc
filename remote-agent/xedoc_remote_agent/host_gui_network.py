@@ -14,9 +14,7 @@ from .host_gui_config import HostGuiConfig
 
 def network_tls_config(config: HostGuiConfig, home: Path) -> HostGuiConfig:
     config.validate()
-    if not config.origin.startswith("https://") or (
-        config.network_mode == "internal" and config.tls_client_ca is not None
-    ):
+    if not config.origin.startswith("https://"):
         return config
     pairing = HostDevicePairing(home)
     pairing._authority()

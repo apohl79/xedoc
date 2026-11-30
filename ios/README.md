@@ -10,8 +10,10 @@ open Xedoc.xcodeproj
 ```
 
 Select an iPhone or iPad and run the `Xedoc` scheme. The host selector scans on
-launch and when returning to it. Refresh rescans the current network. A host
-can also be entered by its HTTPS origin.
+launch and when returning to it. Only paired hosts appear; Direct takes precedence
+when both routes are available. Probes allow 15 seconds and retain recently
+reachable hosts for 90 seconds through brief outages. A paired host can also be
+entered by its HTTPS origin. Device pairing replaces user login.
 
 The sidebar starts hidden on iPhone in either orientation and on iPad in
 portrait. It docks automatically on iPad in landscape. Swipe right to open it
@@ -27,8 +29,8 @@ Alerts include the host and project name, not conversation content. Change
 permission later in iOS Settings → Notifications → Xedoc.
 
 Configured hosts send APNs alerts even while iOS suspends the app. The selected
-host subscription remains active in the background, until disconnect, sign-out,
-or expiry of the host login. Hosts with no eligible device subscriptions do not
+host subscription remains active in the background, until disconnect
+or expiry of the host session. Hosts with no eligible device subscriptions do not
 contact APNs. Opening a session does not alert for its existing state.
 
 The sidebar host-name button returns to native host discovery. Switching hosts

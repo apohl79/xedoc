@@ -1220,7 +1220,7 @@ configure_host_bridge() (
   if "$bridge_command" device-pairing setup --xedoc-home "$XEDOC_HOME_DIR"; then
     step "Host bridge connector is ready"
   else
-    printf 'WARNING: Bridge setup is incomplete. Direct host login is unchanged. Provision this host'\''s transport credentials, then run:\n  "%s" device-pairing setup --xedoc-home "%s"\n' \
+    printf 'WARNING: Bridge setup is incomplete. Direct host pairing is unchanged. Provision this host'\''s transport credentials, then run:\n  "%s" device-pairing setup --xedoc-home "%s"\n' \
       "$bridge_command" "$XEDOC_HOME_DIR" >&2
   fi
 )

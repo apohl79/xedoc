@@ -15,12 +15,11 @@ Choose a host or enter its HTTPS origin (HTTP only for localhost). Hosts…
 (`Ctrl+Shift+N`) opens discovery without disconnecting existing windows.
 “This computer” connects to the Host GUI on the same machine through
 `$XEDOC_HOME/host-gui/local.json` (`~/.xedoc` by default) without a login or
-pairing. Authenticated hosts reopen on launch; without a saved login,
-discovery opens first. Each origin has its own persistent session data.
-Certificates use normal system trust; discovery does not grant trust.
-Discovery needs mDNS (UDP 5353) allowed through the firewall.
-On macOS it uses the native network discovery service through a small packaged
-helper. Developing or packaging the macOS app requires Xcode command-line tools;
+pairing. Connected hosts reopen on launch; otherwise the paired-host list opens
+first. Each origin has its own persistent session data. Paired connections pin
+the host certificate; listing a host does not grant trust.
+LAN advertisements use mDNS (UDP 5353).
+Developing or packaging the macOS app requires Xcode command-line tools;
 the installed app does not compile Swift or require developer tools.
 
 Linux and Windows shortcuts use `Ctrl+Shift` so plain `Ctrl` keys reach the terminal:
@@ -38,8 +37,8 @@ the app-wide UI size, including website panels. The size persists across launche
 
 The first macOS launch imports only safe host/session preferences from the
 legacy Swift app, preserving existing Electron settings. It does not import
-cookies, device keys or certificates. Sign in again where needed and pair remote
-hosts again; same-machine Host GUI access still requires neither.
+cookies, device keys or certificates. Pair remote hosts again; same-machine
+Host GUI access still requires neither login nor pairing.
 
 Pair Device… stores the device key in the app’s user data directory
 (`paired-hosts.json`). The key is encrypted with the OS keystore (`safeStorage`)
@@ -48,7 +47,9 @@ hosts must use a non-loopback hostname.
 Pair Device defaults to Local network when LAN HTTPS is available; it does not
 need a bridge. Choose Across networks for a sendnix invitation. Enable LAN HTTPS
 with `xedoc-remote-agentd host-gui setup` on both computers for agents to reach
-each other directly. Internal-mode account sign-in stays unchanged.
+each other directly. Direct and bridge access both use device pairing, with no
+account sign-in. The host list shows paired hosts only, prefers Direct when both
+routes are available, and tolerates brief outages for up to 90 seconds.
 Pairing also enrolls this computer's broker for remote sessions in the host's
 configured workspaces, over the same direct or bridge route. The local broker
 uses the device identity only during enrollment, then signs requests with its

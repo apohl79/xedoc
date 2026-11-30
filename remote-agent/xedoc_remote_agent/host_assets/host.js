@@ -2,7 +2,6 @@
 (() => {
   const byId = (id) => document.getElementById(id);
   const displayHostName = (hostname) => hostname.replace(/^([^.]+)-[0-9]+(?=\.|$)/, "$1");
-  document.querySelector('#login a[href="/trust"]').hidden = location.protocol !== "https:";
   let state = null;
   let selectedWorkspace = null;
   let selectedProject = null;
@@ -397,26 +396,11 @@
       body: JSON.stringify(body),
     });
     const result = await response.json();
-    if (response.status === 401) showLogin();
+    if (response.status === 401) showPairingRequired();
     if (!response.ok) {
       throw Object.assign(new Error(result.error || "Request failed"), { status: response.status });
     }
     return result;
-  }
-
-  async function loadHostInfo() {
-    try {
-      const response = await fetch("/api/host-info", { cache: "no-store" });
-      if (!response.ok) return;
-      const result = await response.json();
-      if (typeof result.hostname !== "string" || !result.hostname.trim()) return;
-      const hostname = displayHostName(result.hostname.trim());
-      byId("login-hostname").textContent = `Host: ${hostname}`;
-      byId("login-hostname").hidden = false;
-      if (!state) document.title = `Xedoc - ${hostname}`;
-    } catch {
-      // The login form remains usable if host information is unavailable.
-    }
   }
 
   async function showDiscoveredHosts() {
@@ -426,7 +410,7 @@
     const request = ++hostDiscoveryGeneration;
     list.replaceChildren();
     status.className = "loading loading-row";
-    status.textContent = "Searching local network…";
+    status.textContent = "Loading paired hosts…";
     status.hidden = false;
     byId("host-name-button").setAttribute("aria-expanded", "true");
     dialog.showModal();
@@ -457,7 +441,7 @@
       status.className = "muted";
       status.textContent = links.length
         ? "Choose a host to open it in a new tab."
-        : "No secure Xedoc hosts found.";
+        : "No paired Xedoc hosts found.";
       status.hidden = false;
     } catch (error) {
       if (!dialog.open || request !== hostDiscoveryGeneration) return;
@@ -479,7 +463,7 @@
     return username ? JSON.stringify([username, workspaceId, projectName]) : null;
   }
 
-  function showLogin() {
+  function showPairingRequired() {
     byId("session-menu").hidePopover();
     accountGeneration++;
     projectViewRequest++;
@@ -506,7 +490,8 @@
     pluginPanels.clear();
     byId("host-view").hidden = true;
     byId("navigation").hidden = true;
-    byId("login-view").hidden = false;
+    byId("access-view").hidden = false;
+    byId("access-view").firstElementChild.textContent = "Reconnect to this host from your paired device.";
     document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
   }
 
@@ -580,21 +565,17 @@
     }
     const hostname = displayHostName(state.hostname || "Host");
     document.title = `Xedoc - ${hostname}`;
-    byId("login-hostname").textContent = `Host: ${hostname}`;
-    byId("login-hostname").hidden = false;
     byId("host-name-button").textContent = hostname;
     byId("host-name-button").title = `Discover Xedoc hosts from ${hostname}`;
     byId("host-name-button").setAttribute("aria-label", `Discover Xedoc hosts from ${hostname}`);
     byId("host-name-button").hidden = false;
     activity.setAccount(state.account.username);
-    byId("login-view").hidden = true;
+    byId("access-view").hidden = true;
     byId("host-view").hidden = false;
     setSidebarLocked(sidebarLocked);
     byId("navigation").hidden = false;
-    byId("identity").textContent = state.account.username;
     const admin = state.account.role === "admin";
     updates.setAccount(state.account);
-    byId("users-button").hidden = !admin;
     byId("instant-chat").hidden = !admin;
     byId("add-workspace").hidden = !admin;
     if (!state.workspaces.some((entry) => entry.workspaceId === selectedWorkspace)) {
@@ -1385,15 +1366,6 @@
     });
   }
 
-  form("login", async (data, element) => {
-    await api("login", Object.fromEntries(data));
-    element.reset();
-    await refresh();
-  });
-  byId("logout").addEventListener("click", () => run(async () => {
-    await api("logout", {});
-    showLogin();
-  }));
   document.querySelectorAll("[data-close]").forEach((element) => {
     element.addEventListener("click", () => element.closest("dialog").close());
   });
@@ -1641,46 +1613,6 @@
     byId("host-name-button").setAttribute("aria-expanded", "false");
   });
 
-  async function users() {
-    const result = await api("users");
-    const formElement = byId("user-form");
-    byId("users").replaceChildren(...result.users.map((user) => {
-      const element = row(user.username, user.role === "admin" ? "Administrator" : user.workspaces.join(", "));
-      const actions = text("div", "", "row-actions");
-      actions.append(
-        iconButton(`Edit ${user.username}`, ["M12 20h9", "M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z", "m15 5 4 4"], () => {
-          formElement.elements.username.value = user.username;
-          formElement.elements.password.value = "";
-          formElement.elements.role.value = user.role;
-          formElement.querySelectorAll("[name=workspace]").forEach((input) => {
-            input.checked = user.workspaces.includes(input.value);
-          });
-        }),
-        iconButton(`Remove ${user.username}`, ["M3 6h18", "M8 6V4h8v2", "m19 6-1 14H6L5 6", "M10 11v5", "M14 11v5"], async () => {
-          if (confirm(`Remove user “${user.username}”?`)) {
-            await api("user/remove", { username: user.username });
-            await refresh();
-          }
-        }),
-      );
-      element.append(actions);
-      return element;
-    }));
-    byId("assignments").replaceChildren(text("legend", "Assigned workspaces"), ...state.workspaces.filter((workspace) => !workspace.external).map((workspace) => {
-      const label = text("label", "", "check");
-      const input = document.createElement("input");
-      input.type = "checkbox";
-      input.name = "workspace";
-      input.value = workspace.workspaceId;
-      label.append(input, text("span", workspace.workspaceId));
-      return label;
-    }));
-  }
-  byId("users-button").addEventListener("click", () => run(async () => {
-    byId("user-form").reset();
-    await users();
-    byId("users-dialog").showModal();
-  }));
   byId("settings-button").addEventListener("click", () => {
     byId("sans-font").value = window.xedocSansFont();
     byId("mono-font").value = window.xedocMonoFont();
@@ -1694,28 +1626,17 @@
     await terminals.setFont();
     byId("settings-dialog").close();
   });
-  form("user-form", async (data) => {
-    await api("user/save", {
-      username: data.get("username"),
-      password: data.get("password"),
-      role: data.get("role"),
-      workspaces: data.getAll("workspace"),
-    });
-    showLogin();
-  });
-
   setInterval(() => {
     if (state && !byId("host-view").hidden) {
       refreshRestartState();
     }
   }, 10000);
-  void loadHostInfo();
   run(async () => {
     try {
       await refresh();
     } catch (error) {
-      if (error.status !== 401) throw error;
-      showLogin();
+      if (error.status !== 401 && error.status !== 403) throw error;
+      showPairingRequired();
     }
   });
 })();

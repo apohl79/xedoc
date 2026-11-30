@@ -21,26 +21,16 @@
 </head>
 <body>
   <p id="notice" role="status" hidden></p>
-  <main id="login-view">
-    <form id="login" class="login">
-      <h1>Sign in</h1>
-      <p id="login-hostname" class="muted login-hostname" hidden></p>
-      <label>Username<input name="username" autocomplete="username" required maxlength="64"></label>
-      <label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
-      <button class="primary">Sign in</button>
-      <a href="/trust">Trust this device’s Xedoc certificate</a>
-    </form>
+  <main id="access-view">
+    <p class="empty-state">Connecting to host…</p>
   </main>
   <main id="host-view" hidden>
     <button id="sidebar-toggle" title="Toggle sidebar" aria-label="Toggle sidebar" aria-expanded="true">☰</button>
     <aside id="sidebar" aria-label="Workspaces and projects">
       <div class="sidebar-brand"><div class="sidebar-brand-label"><strong aria-label="Xedoc"><svg class="brand-mark" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="m16 3.5-6 6.5 6 6.5" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 3.5 10 10l-6 6.5" stroke="var(--brand)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>edoc</strong><button id="host-name-button" class="host-name-button" type="button" aria-haspopup="dialog" aria-controls="hosts-dialog" aria-expanded="false" hidden></button></div><button id="sidebar-lock" title="Allow sidebar to auto-hide" aria-label="Allow sidebar to auto-hide" aria-pressed="true">⇥</button></div>
       <nav id="navigation" hidden>
-        <span id="identity"></span>
-        <button id="users-button" title="Users" aria-label="Users" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/><circle cx="9" cy="7" r="4"/></svg></button>
         <button id="update-button" title="Updates" aria-label="Updates" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 16V3m-5 5 5-5 5 5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg></button>
         <button id="settings-button" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M1 14h6m2-6h6m2 8h6"/></svg></button>
-        <button id="logout" title="Sign out" aria-label="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4m7 14 5-5-5-5M21 12H9"/></svg></button>
       </nav>
       <div class="section-title workspace-sidebar-title"><h2>Workspaces</h2><button id="add-workspace" title="Add workspace" aria-label="Add workspace" hidden>＋</button></div>
       <div id="workspaces"></div>
@@ -69,8 +59,8 @@
     </section>
   </main>
   <dialog id="hosts-dialog" aria-labelledby="hosts-heading">
-    <div class="section-title"><h2 id="hosts-heading">Network hosts</h2><button type="button" data-close aria-label="Close">×</button></div>
-    <p id="hosts-status" class="loading loading-row" role="status">Searching local network…</p>
+    <div class="section-title"><h2 id="hosts-heading">Paired hosts</h2><button type="button" data-close aria-label="Close">×</button></div>
+    <p id="hosts-status" class="loading loading-row" role="status">Loading paired hosts…</p>
     <div id="discovered-hosts" class="host-list"></div>
     <footer><button type="button" data-close>Close</button></footer>
   </dialog>
@@ -79,7 +69,6 @@
   <dialog id="project-dialog"><form id="project-form"><h2>Add project</h2><div class="project-source" role="group" aria-label="Project source"><button type="button" data-project-source="create" aria-pressed="true">New folder</button><button type="button" data-project-source="clone" aria-pressed="false">Public HTTPS</button><button type="button" data-project-source="github" aria-pressed="false" title="Uses the host administrator’s authenticated gh CLI">GitHub via gh</button></div><label id="project-name-field">Directory name<input name="name" required maxlength="128"></label><div id="project-clone-fields" hidden><label><span id="project-clone-label">Public HTTPS repository URL</span><input name="url" type="url" inputmode="url" placeholder="https://github.com/owner/repository.git" autocomplete="off" disabled></label><label>Directory name (optional)<input name="cloneName" maxlength="128" autocomplete="off" disabled></label><p id="project-clone-help" class="muted" hidden>Uses the host administrator’s authenticated GitHub CLI session. Admins only.</p></div><footer><button type="button" data-close>Cancel</button><button id="project-submit" class="primary">Create</button></footer></form></dialog>
   <div id="session-menu" popover="auto" role="menu" aria-label="Project session actions"><button id="new-session" type="button" role="menuitem">New session</button><button id="new-terminal" type="button" role="menuitem">New Terminal</button><button id="resume-session" type="button" role="menuitem">Resume…</button></div>
   <dialog id="resume-dialog"><div class="section-title"><div><h2>Resume session</h2><p id="resume-project" class="muted"></p></div><button type="button" data-close aria-label="Close">×</button></div><input id="resume-search" type="search" placeholder="Search sessions" aria-label="Search sessions" autocomplete="off" autofocus><p id="resume-search-empty" class="muted" role="status" hidden>No matching sessions.</p><div id="resume-sessions"></div></dialog>
-  <dialog id="users-dialog"><div class="section-title"><h2>Users</h2><button type="button" data-close aria-label="Close">×</button></div><div id="users"></div><form id="user-form"><h3 id="user-heading">Add or update user</h3><label>Username<input name="username" required maxlength="64" autocomplete="off"></label><label>Password<input name="password" type="password" autocomplete="new-password" minlength="6" maxlength="1024" placeholder="Leave empty to keep existing password"></label><label>Role<select name="role"><option value="workspaceUser">Workspace user</option><option value="admin">Administrator</option></select></label><fieldset id="assignments"><legend>Assigned workspaces</legend></fieldset><footer><button class="primary">Save user</button></footer></form></dialog>
   <dialog id="settings-dialog"><form id="settings-form"><div class="section-title"><h2>Settings</h2><button type="button" data-close aria-label="Close">×</button></div><label>Interface font<select id="sans-font" name="sansFont"><option value="Iosevka Aile">Iosevka Aile (default)</option><option value="">System default</option></select></label><label>Monospace font<select id="mono-font" name="monoFont"><option value="IosevkaTerm NFM Medium">Iosevka (default)</option><option value="">System default</option></select></label><p class="muted">Saved in this browser.</p><footer><button type="button" data-close>Cancel</button><button class="primary">Save</button></footer></form></dialog>
   <dialog id="update-dialog" aria-labelledby="update-heading">
     <div class="section-title"><h2 id="update-heading">Xedoc updates</h2><button type="button" data-close aria-label="Close">×</button></div>

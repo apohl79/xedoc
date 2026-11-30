@@ -181,7 +181,7 @@ final class PushSubscription: ObservableObject {
             return
         }
         guard status.code == 200, let available = status.json["available"] as? Bool else {
-            throw failure("Could not check this host’s push service. Sign in and retry.")
+            throw failure("Could not check this host’s push service. Reconnect to the paired host and retry.")
         }
         guard available else {
             if record.subscriptionId != nil { try await revoke() }
@@ -221,7 +221,7 @@ final class PushSubscription: ObservableObject {
                 try await revoke()
                 continue
             }
-            throw failure("Registration failed. Sign in to this host and retry.")
+            throw failure("Registration failed. Reconnect to the paired host and retry.")
         }
     }
 

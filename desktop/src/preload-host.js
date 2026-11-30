@@ -19,9 +19,10 @@ function hostNativeScript(isMac) {
     }
     return response;
   };
-  window.addEventListener("xedoc-host-ready", () => {
-    if (location.protocol === "http:") document.getElementById("logout").hidden = true;
-    const username = document.getElementById("identity")?.textContent;
+  window.addEventListener("xedoc-host-ready", (event) => {
+    const logout = document.getElementById("logout");
+    if (location.protocol === "http:" && logout) logout.hidden = true;
+    const username = event.detail?.username || document.getElementById("identity")?.textContent;
     if (username) send({ kind: "authenticated", username });
     const navigation = document.getElementById("navigation");
     if (navigation && !document.getElementById("native-pair-device")) {

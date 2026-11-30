@@ -338,7 +338,7 @@ def main(argv=None) -> int:
             ).fingerprint(hashes.SHA256()).hex(":")
             print(f"Host: {config.origin}", file=sys.stderr)
             print(f"Host certificate SHA-256: {fingerprint}", file=sys.stderr)
-            print("Restart Host GUI to start the bridge listener. Direct login stays available.", file=sys.stderr)
+            print("Restart Host GUI to start the bridge listener. Direct pairing stays available.", file=sys.stderr)
         elif args.action == "list":
             print(json.dumps(pairing.devices()))
         else:

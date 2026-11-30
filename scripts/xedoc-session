@@ -1024,15 +1024,7 @@ def configure_remote_agent_with_lifecycle(
 
 def setup_host_gui_if_missing() -> None:
     xedoc_home = Path(os.environ.get("XEDOC_HOME", DEFAULT_XEDOC_HOME))
-    users_path = xedoc_home / "host-gui" / "users.json"
-    try:
-        users = json.loads(users_path.read_text()) if users_path.exists() else {}
-    except (OSError, json.JSONDecodeError):
-        users = {}
-    if isinstance(users, dict) and any(
-        isinstance(user, dict) and user.get("role") == "admin"
-        for user in users.values()
-    ):
+    if (xedoc_home / "host-gui" / "server.json").exists():
         return
 
     try:
@@ -1052,8 +1044,8 @@ def setup_host_gui_if_missing() -> None:
         return
 
     print(
-        "First-time Host GUI setup: create its administrator account and "
-        "choose local or remote HTTPS access.",
+        "First-time Host GUI setup: choose local or paired remote HTTPS access. "
+        "No user account or password is needed.",
         file=sys.stderr,
     )
     result = subprocess.run(

@@ -5,7 +5,7 @@ const api = window.xedoc;
 const $ = (id) => document.getElementById(id);
 $("share").hidden = api.platform !== "darwin";
 if (api.platform === "darwin") {
-  $("local-help").textContent = "For this Mac’s host, connect using This Mac in Hosts. For another host, sign in as an administrator and retry.";
+  $("local-help").textContent = "For this Mac’s host, connect using This Mac in Hosts. For another host, connect using its saved pairing and retry.";
 }
 const model = {
   origin: "", enabled: null, canInvite: false, route: null, supportsRoutes: false,
