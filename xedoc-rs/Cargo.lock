@@ -11980,7 +11980,7 @@ dependencies = [
 
 [[package]]
 name = "xedoc-app-server"
-version = "1.114.3"
+version = "1.114.4"
 dependencies = [
  "anyhow",
  "app_test_support",
