@@ -209,7 +209,7 @@ aside {
   white-space: nowrap;
 }
 .host-candidate small { flex: none; color: var(--muted); font-size: 11px; }
-.section-title.workspace-sidebar-title { margin-top: 14px; margin-bottom: 8px; }
+.section-title.workspace-sidebar-title { margin-top: 6px; margin-bottom: 8px; }
 .section-title.project-sidebar-title { margin-top: 16px; margin-bottom: 8px; }
 .project-sidebar-actions { display: flex; align-items: center; gap: 3px; }
 .project-sidebar-actions svg { width: 14px; height: 14px; }
