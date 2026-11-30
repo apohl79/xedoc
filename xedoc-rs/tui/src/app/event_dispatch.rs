@@ -10,46 +10,7 @@ use crate::app_event::WebUiOpenMode;
 use crate::app_server_session::ForkGoalContinuation;
 use crate::city_lights::CityLightsStylize;
 use crate::config_update::format_config_error;
-use chrono::Datelike;
-use chrono::TimeZone;
-use chrono::Utc;
-
 const SHUTDOWN_FIRST_EXIT_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 2);
-
-fn provider_budget_month_start(now: chrono::DateTime<Utc>, reset_day: u8) -> i64 {
-    let current = provider_budget_reset_at(now.year(), now.month(), reset_day).unwrap_or(now);
-    if current <= now {
-        return current.timestamp();
-    }
-    let (year, month) = match now.month() {
-        1 => (now.year() - 1, 12),
-        month => (now.year(), month - 1),
-    };
-    provider_budget_reset_at(year, month, reset_day)
-        .unwrap_or(now)
-        .timestamp()
-}
-
-fn provider_budget_reset_at(year: i32, month: u32, reset_day: u8) -> Option<chrono::DateTime<Utc>> {
-    let (next_year, next_month) = match month {
-        12 => (year + 1, 1),
-        month => (year, month + 1),
-    };
-    let last_day = Utc
-        .with_ymd_and_hms(next_year, next_month, 1, 0, 0, 0)
-        .single()?
-        .checked_sub_days(chrono::Days::new(1))?
-        .day();
-    Utc.with_ymd_and_hms(
-        year,
-        month,
-        u32::from(reset_day).clamp(1, last_day),
-        0,
-        0,
-        0,
-    )
-    .single()
-}
 
 impl App {
     pub(super) async fn handle_event(
@@ -562,6 +523,23 @@ impl App {
             AppEvent::RefreshModelCatalog => {
                 self.refresh_model_catalog(app_server).await;
                 self.app_event_tx.send(AppEvent::RefreshModelRouter);
+            }
+            AppEvent::StartupModelCatalogLoaded { result } => {
+                if self.model_catalog.source() == ModelCatalogSource::CachedSnapshot {
+                    match result {
+                        Ok(models) => {
+                            tracing::info!(
+                                model_count = models.len(),
+                                "tui startup model catalog hydrated"
+                            );
+                            app_server.apply_refreshed_models(&models);
+                            self.apply_model_catalog(models);
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "failed to hydrate startup model catalog");
+                        }
+                    }
+                }
             }
             AppEvent::RefreshModelRouter => {
                 let thread_id = self.current_displayed_thread_id();
@@ -1770,38 +1748,31 @@ impl App {
                 }
             }
             AppEvent::RefreshProviderBudgetUsage => {
-                let now = Utc::now();
-                let mut usage = Vec::new();
-                if let Some(state_db) = &self.state_db {
-                    for (provider_id, budget) in &self.config.provider_budgets {
-                        let Some(limit) = budget.usd.filter(|limit| *limit > 0.0) else {
-                            continue;
-                        };
-                        let started_at = match budget.kind {
-                            xedoc_config::types::ProviderBudgetKind::None => continue,
-                            xedoc_config::types::ProviderBudgetKind::Prepaid => {
-                                budget.started_at.unwrap_or_else(|| now.timestamp())
-                            }
-                            xedoc_config::types::ProviderBudgetKind::Monthly => {
-                                provider_budget_month_start(now, budget.reset_day.unwrap_or(1))
-                            }
-                        };
-                        match state_db.provider_cost_since(provider_id, started_at).await {
-                            Ok(cost) => usage.push(xedoc_tui_events::ProviderBudgetUsage {
-                                provider_id: provider_id.clone(),
-                                budget_usd: limit,
-                                used_usd: cost,
-                                percentage: ((cost / limit) * 100.0).round() as i64,
-                            }),
-                            Err(error) => tracing::warn!(
-                                error = %error,
-                                provider_id,
-                                "failed to read provider budget usage"
-                            ),
-                        }
-                    }
+                self.refresh_provider_budget_usage();
+            }
+            AppEvent::ProviderBudgetUsageLoaded {
+                generation,
+                budgets,
+                usage,
+            } => {
+                self.provider_budget_refresh_in_flight = false;
+                let budgets_match = budgets.len() == self.config.provider_budgets.len()
+                    && budgets.iter().all(|(provider_id, budget)| {
+                        self.config
+                            .provider_budgets
+                            .get(provider_id)
+                            .is_some_and(|current| {
+                                budget.kind == current.kind
+                                    && budget.usd.map(f64::to_bits) == current.usd.map(f64::to_bits)
+                                    && budget.reset_day == current.reset_day
+                                    && budget.started_at == current.started_at
+                            })
+                    });
+                if generation == self.provider_budget_refresh_generation && budgets_match {
+                    self.chat_widget.set_provider_budget_usage(usage);
+                } else {
+                    self.refresh_provider_budget_usage();
                 }
-                self.chat_widget.set_provider_budget_usage(usage);
             }
             AppEvent::TerminalTitleSetup { item_ids } => {
                 let items = item_ids

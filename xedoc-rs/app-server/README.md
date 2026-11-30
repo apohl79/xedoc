@@ -338,7 +338,7 @@ Example with notification opt-out:
 - `fs/watch` — subscribe this connection to filesystem change notifications for an absolute file or directory path and caller-provided `watchId`; returns the canonicalized `path`.
 - `fs/unwatch` — stop sending notifications for a prior `fs/watch`; returns `{}`.
 - `fs/changed` — notification emitted when watched paths change, including the `watchId` and `changedPaths`.
-- `model/list` — list resolved model preferences (set `includeHidden: true` to include entries with `hidden: true`), including each model's `providerId` and `availability` (`available`, `unavailable`, or `unknown`) for the active backend and credentials, model-advertised string reasoning effort options in the catalog's intended progression order, `additionalSpeedTiers`, `serviceTiers`, optional `defaultServiceTier`, optional legacy `upgrade` model ids, optional `upgradeInfo` metadata (`model`, `upgradeCopy`, `modelLink`, `migrationMarkdown`), and optional `availabilityNux` metadata. Clients should preserve the `supportedReasoningEfforts` array order rather than deriving order from the effort names. Keep unavailable preferences visible but non-selectable; an unknown result does not establish backend access. Model IDs are never rewritten to another generation.
+- `model/list` — list resolved model preferences (set `includeHidden: true` to include entries with `hidden: true`), including each model's `providerId` and `availability` (`available`, `unavailable`, or `unknown`) for the active backend and credentials, model-advertised string reasoning effort options in the catalog's intended progression order, `additionalSpeedTiers`, `serviceTiers`, optional `defaultServiceTier`, optional legacy `upgrade` model ids, optional `upgradeInfo` metadata (`model`, `upgradeCopy`, `modelLink`, `migrationMarkdown`), and optional `availabilityNux` metadata. Set `cachedOnly: true` for an in-memory snapshot without credential loading or catalog refresh; it can be incomplete or empty and must not be used to reject requested model settings. Omit it or set it to `false` for normal catalog loading. Clients should preserve the `supportedReasoningEfforts` array order rather than deriving order from the effort names. Keep unavailable preferences visible but non-selectable; an unknown result does not establish backend access. Model IDs are never rewritten to another generation.
 - `modelRouter/activity` — experimental transient notification emitted when local model-router classification starts or finishes. It carries only thread, turn, scope, and lifecycle state; it is not persisted in the transcript.
 - Router scripts receive host-owned `context.turn.lifecycle`: `agentBootstrap` for a pre-spawn decision (recent conversation belongs to the parent), `turnStart` for input starting a turn, or `activeTurnInput` for input to an active turn. These are lifecycle facts, not steering classifications; the script owns steering policy and supplies the facts to its classifier.
 - `modelRouter/decision` — experimental notification emitted for each local router decision. It includes the bounded four-axis classification, ranking score/range, route, policy, and prompt-hash metadata only; it never includes prompt or output text.
@@ -441,6 +441,11 @@ rows. The rollup is not cleared by `tokenUsageOptimizer/write` with `resetStats:
 ### Example: Start or resume a thread
 
 Start a fresh thread when you need a new Xedoc conversation.
+
+Fresh root threads with a configured model can return before authenticated model-catalog
+preparation completes. The first model turn waits for preparation so it uses the resolved
+instructions, context limits, and service tier. Default-model selection, explicit provider
+fallback, and config-lock validation still initialize eagerly.
 
 ```json
 { "method": "thread/start", "id": 10, "params": {

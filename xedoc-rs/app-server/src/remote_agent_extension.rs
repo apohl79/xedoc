@@ -203,6 +203,14 @@ impl BuiltInRemoteAgentExtension {
                 return;
             }
         };
+        let command_argv = match package.command_argv().await {
+            Ok(command_argv) => command_argv,
+            Err(error) => {
+                self.finish_launch(thread_id, launch_generation).await;
+                tracing::warn!(thread_id = %thread_id, %error, "failed to prepare built-in remote agent");
+                return;
+            }
+        };
         let binding_token = match child_binding_token(&self.binding_capability_path, thread_id) {
             Ok(binding_token) => binding_token,
             Err(error) => {
@@ -232,7 +240,7 @@ impl BuiltInRemoteAgentExtension {
             .start_extension_argv_with_env(
                 thread_id,
                 BUILTIN_REMOTE_AGENT_EXTENSION_ID.to_string(),
-                package.command_argv(),
+                command_argv,
                 &[(
                     OsString::from("XEDOC_REMOTE_AGENT_BINDING_TOKEN"),
                     OsString::from(binding_token),

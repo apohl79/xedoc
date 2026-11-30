@@ -2133,6 +2133,10 @@
     },
     "ModelListParams": {
       "properties": {
+        "cachedOnly": {
+          "description": "Return only the current in-memory snapshot without loading or refreshing the catalog.",
+          "type": "boolean"
+        },
         "cursor": {
           "description": "Opaque pagination cursor returned by a previous call.",
           "type": [

@@ -16,6 +16,7 @@ pub(crate) mod recorder;
 mod reverse_jsonl_scanner;
 pub(crate) mod search;
 pub(crate) mod session_index;
+mod session_meta;
 mod sqlite_metrics;
 pub mod state_db;
 

@@ -29,7 +29,7 @@ impl ChatWidget {
         service_tier_resolution::service_tier_update_for_core(
             &self.config,
             self.current_model(),
-            &self.model_catalog.try_list_models().unwrap_or_default(),
+            self.model_catalog.authoritative_models(),
         )
     }
 
@@ -150,7 +150,7 @@ impl ChatWidget {
         self.effective_service_tier = service_tier_resolution::effective_service_tier(
             &self.config,
             self.current_model(),
-            &self.model_catalog.try_list_models().unwrap_or_default(),
+            self.model_catalog.authoritative_models(),
         );
     }
 }

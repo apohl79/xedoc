@@ -4,6 +4,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use tracing::warn;
 use xedoc_protocol::ThreadId;
+use xedoc_protocol::models::BaseInstructions;
 use xedoc_protocol::protocol::RolloutItem;
 use xedoc_protocol::protocol::ThreadHistoryMode;
 use xedoc_rollout::RolloutPersistenceTelemetry;
@@ -237,6 +238,15 @@ impl LiveThread {
                 .record_batch(raw_items, measurement);
         }
         Ok(items)
+    }
+
+    pub async fn set_base_instructions(
+        &self,
+        base_instructions: BaseInstructions,
+    ) -> ThreadStoreResult<()> {
+        self.thread_store
+            .set_base_instructions(self.thread_id, base_instructions)
+            .await
     }
 
     pub async fn persist(&self) -> ThreadStoreResult<()> {

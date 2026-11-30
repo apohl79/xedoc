@@ -6,6 +6,72 @@ use std::fs::{self};
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::Duration;
+use std::time::Instant;
+
+const PRUNE_INTERVAL: Duration = Duration::from_secs(60 * 60);
+const MAX_TRACKED_ROOTS: usize = 32;
+static SCHEDULED_PRUNES: Mutex<Vec<(PathBuf, Instant)>> = Mutex::new(Vec::new());
+
+/// Schedule best-effort spill cleanup without waiting for filesystem work.
+///
+/// Cleanup runs at most hourly per root, with a bounded in-process throttle and
+/// a file lock to coordinate separate app-server processes.
+pub fn schedule_spill_root_prune(root: &Path, retention_days: u32, max_mib: u32) {
+    let Ok(mut scheduled) = SCHEDULED_PRUNES.try_lock() else {
+        return;
+    };
+    let now = Instant::now();
+    if scheduled
+        .iter()
+        .any(|(path, started)| path == root && now.duration_since(*started) < PRUNE_INTERVAL)
+    {
+        return;
+    }
+    scheduled.retain(|(path, _)| path != root);
+    if scheduled.len() == MAX_TRACKED_ROOTS {
+        scheduled.remove(0);
+    }
+    scheduled.push((root.to_path_buf(), now));
+    drop(scheduled);
+
+    let root = root.to_path_buf();
+    let worker_root = root.clone();
+    if std::thread::Builder::new()
+        .name("spill-prune".to_owned())
+        .spawn(move || {
+            let Ok(mut lock) = OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(worker_root.join(".prune.lock"))
+            else {
+                return;
+            };
+            if lock.try_lock().is_err() {
+                return;
+            }
+            if lock.metadata().is_ok_and(|metadata| {
+                metadata.len() > 0
+                    && metadata
+                        .modified()
+                        .ok()
+                        .and_then(|modified| modified.elapsed().ok())
+                        .is_some_and(|elapsed| elapsed < PRUNE_INTERVAL)
+            }) {
+                return;
+            }
+            if prune_spill_root(&worker_root, retention_days, max_mib).is_ok() {
+                let _ = lock.write_all(b"1");
+            }
+        })
+        .is_err()
+        && let Ok(mut scheduled) = SCHEDULED_PRUNES.try_lock()
+    {
+        scheduled.retain(|(path, _)| path != &root);
+    }
+}
 
 /// Atomically persist an original output under a content-addressed path.
 pub fn spill_original(root: &Path, call_id: &str, text: &str) -> std::io::Result<PathBuf> {
@@ -18,17 +84,31 @@ pub fn spill_original(root: &Path, call_id: &str, text: &str) -> std::io::Result
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     let dir = root.join(safe_call_id);
-    fs::create_dir_all(&dir)?;
-    cleanup_orphan_temps(&dir)?;
     let destination = dir.join(format!("{digest}.txt"));
-    if destination.exists() {
-        return Ok(destination);
-    }
     let temporary = dir.join(format!(".{digest}.tmp-{}", std::process::id()));
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&temporary)?;
+    let mut file = loop {
+        fs::create_dir_all(&dir)?;
+        if let Err(error) = cleanup_orphan_temps(&dir) {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                continue;
+            }
+            return Err(error);
+        }
+        if destination.exists() {
+            return Ok(destination);
+        }
+        match OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temporary)
+        {
+            Ok(file) => break file,
+            // Cleanup can remove an empty call directory before the first
+            // temporary file is opened, but not while that file exists.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        }
+    };
     file.write_all(text.as_bytes())?;
     file.sync_all()?;
     drop(file);
@@ -89,6 +169,7 @@ pub fn prune_spill_root(root: &Path, retention_days: u32, max_mib: u32) -> std::
                 }
             }
         }
+        let _ = fs::remove_dir(call_dir.path());
     }
     files.sort_by_key(|(modified, _, _)| *modified);
     let mut total = files.iter().map(|(_, size, _)| *size).sum::<u64>();
@@ -97,7 +178,10 @@ pub fn prune_spill_root(root: &Path, retention_days: u32, max_mib: u32) -> std::
         if total <= limit {
             break;
         }
-        let _ = fs::remove_file(path);
+        let _ = fs::remove_file(&path);
+        if let Some(parent) = path.parent() {
+            let _ = fs::remove_dir(parent);
+        }
         total = total.saturating_sub(size);
     }
     Ok(())

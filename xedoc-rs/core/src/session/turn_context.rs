@@ -535,6 +535,9 @@ impl Session {
     }
 
     pub(super) async fn default_turn_configuration(&self) -> SessionConfiguration {
+        if let Err(error) = self.ensure_model_catalog_ready().await {
+            warn!(%error, "failed to prepare model metadata for turn context");
+        }
         let state = self.state.lock().await;
         state.session_configuration.clone()
     }

@@ -379,6 +379,11 @@ pub enum AppEvent {
     /// Refresh the live model picker catalog after provider credentials change.
     RefreshModelCatalog,
 
+    /// Result of hydrating the provisional startup catalog without blocking the input UI.
+    StartupModelCatalogLoaded {
+        result: Result<Vec<ModelPreset>, String>,
+    },
+
     /// Reconcile the displayed session's router mode and table availability.
     RefreshModelRouter,
 
@@ -966,6 +971,12 @@ pub enum AppEvent {
     },
     /// Refresh provider-budget consumption from the local state database.
     RefreshProviderBudgetUsage,
+    /// Apply consumption only if the originating budget configuration is still current.
+    ProviderBudgetUsageLoaded {
+        generation: u64,
+        budgets: std::collections::HashMap<String, ProviderBudget>,
+        usage: Vec<ProviderBudgetUsage>,
+    },
 
     /// Apply a user-confirmed terminal-title item ordering/selection.
     TerminalTitleSetup {

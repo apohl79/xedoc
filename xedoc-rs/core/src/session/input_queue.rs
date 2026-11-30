@@ -6,8 +6,10 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 use xedoc_protocol::models::ResponseItem;
 use xedoc_protocol::protocol::InterAgentCommunication;
+use xedoc_protocol::protocol::TokenUsage;
 use xedoc_protocol::user_input::UserInput;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -123,6 +125,30 @@ impl InputQueue {
             .drain(..)
             .map(TurnInput::InterAgentCommunication)
             .collect()
+    }
+
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "mailbox transfer into its owning turn state must be atomic"
+    )]
+    pub(crate) async fn initialize_turn_state(
+        &self,
+        turn_state: &Mutex<TurnState>,
+        token_usage_at_turn_start: TokenUsage,
+        cancellation: &CancellationToken,
+    ) {
+        let mut turn_state = turn_state.lock().await;
+        let mut mailbox = self.mailbox_pending_mails.lock().await;
+        if cancellation.is_cancelled() {
+            return;
+        }
+        turn_state.token_usage_at_turn_start = token_usage_at_turn_start;
+        if turn_state.accepts_mailbox_delivery_for_current_turn() {
+            turn_state
+                .pending_input
+                .items
+                .extend(mailbox.drain(..).map(TurnInput::InterAgentCommunication));
+        }
     }
 
     pub(crate) async fn turn_state_for_sub_id(

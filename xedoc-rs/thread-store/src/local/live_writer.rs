@@ -35,6 +35,19 @@ pub(super) async fn create_thread(
         .await
 }
 
+pub(super) async fn set_base_instructions(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+    base_instructions: xedoc_protocol::models::BaseInstructions,
+) -> ThreadStoreResult<()> {
+    let _live_writer_guard = store.live_writer_locks.lock(thread_id).await;
+    let (recorder, _) = live_writer_parts(store, thread_id).await?;
+    recorder
+        .set_base_instructions(base_instructions)
+        .await
+        .map_err(thread_store_io_error)
+}
+
 pub(super) async fn resume_thread(
     store: &LocalThreadStore,
     params: ResumeThreadParams,

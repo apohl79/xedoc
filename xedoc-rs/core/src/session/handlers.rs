@@ -773,6 +773,9 @@ pub async fn run_user_shell_command(sess: &Arc<Session>, sub_id: String, command
     if let Some((turn_context, cancellation_token)) =
         sess.active_turn_context_and_cancellation_token().await
     {
+        if !sess.claim_deferred_submission(&sub_id) {
+            return;
+        }
         let session = Arc::clone(sess);
         tokio::spawn(async move {
             execute_user_shell_command(
@@ -1388,10 +1391,45 @@ pub(super) async fn submission_loop(
 ) {
     // To break out of this loop, send Op::Shutdown.
     let mut shutdown_received = false;
-    while let Ok(sub) = rx_sub.recv().await {
+    let mut pending_submissions = std::collections::VecDeque::new();
+    while let Some(sub) = match pending_submissions.pop_front() {
+        Some(sub) => Some(sub),
+        None => rx_sub.recv().await.ok(),
+    } {
+        let catalog_submissions = sess
+            .deferred_model_catalog
+            .as_ref()
+            .map(|catalog| &catalog.submissions);
+        let initial_id = sub.id.clone();
+        let cancellation = if let Some(submissions) = catalog_submissions {
+            submissions.admit(&sub).commit();
+            submissions.cancellation(&initial_id)
+        } else {
+            None
+        };
+        let Some(sub) = sess
+            .prepare_catalog_submission(
+                sub,
+                &rx_sub,
+                &mut pending_submissions,
+                cancellation.as_ref(),
+            )
+            .await
+        else {
+            if let Some(submissions) = catalog_submissions {
+                submissions.finish(&initial_id);
+            }
+            continue;
+        };
+        let dispatch_id = sub.id.clone();
+        let cancellation = if let Some(submissions) = catalog_submissions {
+            submissions.cancellation(&dispatch_id)
+        } else {
+            None
+        };
         debug!(?sub, "Submission");
         let dispatch_span = submission_dispatch_span(&sub);
-        let should_exit = async {
+        let dispatch = async {
             match sub.op.clone() {
                 Op::Interrupt => {
                     interrupt(&sess).await;
@@ -1489,7 +1527,9 @@ pub(super) async fn submission_loop(
                     false
                 }
                 Op::ThreadRollback { num_turns } => {
-                    thread_rollback(&sess, sub.id.clone(), num_turns).await;
+                    if sess.claim_deferred_submission(&sub.id) {
+                        thread_rollback(&sess, sub.id.clone(), num_turns).await;
+                    }
                     false
                 }
                 Op::RunUserShellCommand { command } => {
@@ -1515,12 +1555,27 @@ pub(super) async fn submission_loop(
                 _ => false, // Ignore unknown ops; enum is non_exhaustive to allow extensions.
             }
         }
-        .instrument(dispatch_span)
-        .await;
+        .instrument(dispatch_span);
+        let should_exit = match cancellation {
+            Some(cancellation) => {
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => false,
+                    should_exit = dispatch => should_exit,
+                }
+            }
+            None => dispatch.await,
+        };
+        if let Some(submissions) = catalog_submissions {
+            submissions.finish(&dispatch_id);
+        }
         if should_exit {
             shutdown_received = true;
             break;
         }
+    }
+    if let Some(catalog) = &sess.deferred_model_catalog {
+        catalog.submissions.close();
     }
     // If the submission loop exits because the channel closed without an
     // explicit shutdown op, still run session teardown.

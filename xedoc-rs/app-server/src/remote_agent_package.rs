@@ -1,6 +1,5 @@
 //! Installed remote-agent package verification.
 
-use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
 use std::io::Write;
@@ -14,6 +13,8 @@ use serde_json::Value as JsonValue;
 use sha2::Digest;
 use sha2::Sha256;
 use xedoc_install_context::InstallContext;
+
+mod runtime;
 
 const REMOTE_AGENT_DIR: &str = "remote-agent";
 const MANIFEST_NAME: &str = "remote-agent-manifest.json";
@@ -85,9 +86,11 @@ pub(crate) struct RemoteAgentPackage {
     pub(crate) package_version: String,
     pub(crate) runtime_hash: String,
     pub(crate) tools: Arc<[RemoteAgentTool]>,
-    interpreter: PathBuf,
+    source_runtime: PathBuf,
+    runtime_manifest: RuntimeManifest,
+    interpreter: OnceLock<Result<PathBuf, String>>,
     payload: PathBuf,
-    _snapshot: tempfile::TempDir,
+    snapshot: tempfile::TempDir,
 }
 
 #[derive(Clone)]
@@ -163,18 +166,6 @@ struct ToolManifest {
     input_schema: JsonValue,
 }
 
-impl RemoteAgentPackage {
-    pub(crate) fn command_argv(&self) -> Vec<OsString> {
-        vec![
-            self.interpreter.as_os_str().to_owned(),
-            OsString::from("-B"),
-            OsString::from("-I"),
-            self.payload.as_os_str().to_owned(),
-            OsString::from("extension"),
-        ]
-    }
-}
-
 pub(crate) fn installed_remote_agent_package() -> Result<Arc<RemoteAgentPackage>, String> {
     PACKAGE
         .get_or_init(load_installed_package)
@@ -210,7 +201,7 @@ fn load_installed_package() -> Result<Arc<RemoteAgentPackage>, String> {
         &manifest.tools.sha256,
     )?;
     let source_runtime = verified_runtime_root(&manifest_dir, &manifest.runtime)?;
-    let snapshot = create_snapshot(&source_payload, &source_tools, &source_runtime)?;
+    let snapshot = create_snapshot(&source_payload, &source_tools)?;
     let snapshot_dir = snapshot
         .path()
         .join(REMOTE_AGENT_DIR)
@@ -234,13 +225,6 @@ fn load_installed_package() -> Result<Arc<RemoteAgentPackage>, String> {
     )?;
     let tools_manifest: ToolsManifest = read_json(&tools_path, MAX_TOOLS_BYTES, "tool schema")?;
     let tools = validate_tools(tools_manifest)?;
-    let runtime_root = verified_runtime_root(&snapshot_dir, &manifest.runtime)?;
-    verified_runtime_dependencies(&runtime_root, &manifest.runtime)?;
-    let interpreter = verified_runtime_interpreter(&runtime_root, &manifest.runtime.interpreter)?;
-    let runtime_hash = hash_runtime(&runtime_root)?;
-    if runtime_hash != manifest.runtime.sha256 {
-        return Err("remote-agent runtime hash does not match its manifest".to_string());
-    }
 
     Ok(Arc::new(RemoteAgentPackage {
         payload_version: manifest.payload.version,
@@ -248,19 +232,17 @@ fn load_installed_package() -> Result<Arc<RemoteAgentPackage>, String> {
         tools_schema_version: manifest.tools.schema_version,
         tools_hash: manifest.tools.sha256,
         package_version: manifest.package_version,
-        runtime_hash,
+        runtime_hash: manifest.runtime.sha256.clone(),
         tools: tools.into(),
-        interpreter,
+        source_runtime,
+        runtime_manifest: manifest.runtime,
+        interpreter: OnceLock::new(),
         payload,
-        _snapshot: snapshot,
+        snapshot,
     }))
 }
 
-fn create_snapshot(
-    payload: &Path,
-    tools: &Path,
-    runtime: &Path,
-) -> Result<tempfile::TempDir, String> {
+fn create_snapshot(payload: &Path, tools: &Path) -> Result<tempfile::TempDir, String> {
     let snapshot = tempfile::Builder::new()
         .prefix("xedoc-remote-agent-")
         .tempdir()
@@ -270,18 +252,6 @@ fn create_snapshot(
     fs::create_dir(&root).map_err(|_| "remote-agent snapshot could not be created".to_string())?;
     copy_bounded_file(payload, &root.join("remote-agent.pyz"), MAX_PAYLOAD_BYTES)?;
     copy_bounded_file(tools, &root.join("remote-tools.json"), MAX_TOOLS_BYTES)?;
-    let runtime_destination = root.join("runtime/python");
-    fs::create_dir_all(&runtime_destination)
-        .map_err(|_| "remote-agent runtime snapshot could not be created".to_string())?;
-    let mut copied_bytes = 0_u64;
-    let mut copied_entries = 0_usize;
-    copy_runtime_tree(
-        runtime,
-        &runtime_destination,
-        runtime,
-        &mut copied_bytes,
-        &mut copied_entries,
-    )?;
     Ok(snapshot)
 }
 

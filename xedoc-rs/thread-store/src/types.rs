@@ -82,8 +82,8 @@ pub struct CreateThreadParams {
     pub thread_source: Option<ThreadSource>,
     /// Effective originator used for this thread's Responses requests and analytics events.
     pub originator: String,
-    /// Base instructions persisted in session metadata.
-    pub base_instructions: BaseInstructions,
+    /// Base instructions persisted in session metadata, or absent until catalog preparation.
+    pub base_instructions: Option<BaseInstructions>,
     /// Dynamic tools available to the thread at startup.
     pub dynamic_tools: Vec<DynamicToolSpec>,
     /// Environment-qualified capability roots selected for this thread.

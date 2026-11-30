@@ -15,6 +15,8 @@ use crate::app_event_sender::AppEventSender;
 use crate::app_server_session::AppServerBootstrap;
 use crate::app_server_session::AppServerSession;
 use crate::app_server_session::AppServerStartedThread;
+use crate::app_server_session::BootstrapMode;
+use crate::app_server_session::ModelCatalogSource;
 use crate::app_server_session::TurnPermissionsOverride;
 use crate::bottom_pane::ActiveAgentEntry;
 use crate::bottom_pane::ApplyPatchApprovalRequest;
@@ -186,6 +188,7 @@ mod loaded_threads;
 mod model_manager_requests;
 mod platform_actions;
 mod plugin_mentions;
+mod provider_budget_usage;
 mod remote_session_items;
 mod replay_filter;
 mod resize_reflow;
@@ -520,6 +523,8 @@ pub(crate) struct App {
     pub(crate) config: Config,
     launch_cwd: PathBuf,
     pub(crate) state_db: Option<StateDbHandle>,
+    provider_budget_refresh_generation: u64,
+    provider_budget_refresh_in_flight: bool,
     cli_kv_overrides: Vec<(String, TomlValue)>,
     harness_overrides: ConfigOverrides,
     loader_overrides: LoaderOverrides,
@@ -814,7 +819,17 @@ impl App {
             normalize_harness_overrides_for_cwd(harness_overrides, &config.cwd)?;
         let bootstrap = match startup_bootstrap {
             Some(bootstrap) => bootstrap,
-            None => app_server.bootstrap(&config).await?,
+            None => {
+                let mode = if matches!(
+                    &session_selection,
+                    SessionSelection::StartFresh | SessionSelection::Exit
+                ) {
+                    BootstrapMode::StartFresh
+                } else {
+                    BootstrapMode::ResumeOrFork
+                };
+                app_server.bootstrap(&config, mode).await?
+            }
         };
         let bootstrap_ms = bootstrap.duration.as_millis();
         if matches!(
@@ -834,14 +849,18 @@ impl App {
             &app_server_target,
             app_server.server_version(),
         );
-        let exit_info = handle_model_migration_prompt_if_needed(
-            tui,
-            &mut config,
-            model.as_str(),
-            &app_event_tx,
-            &available_models,
-        )
-        .await;
+        let exit_info = if bootstrap.model_catalog_source == ModelCatalogSource::Refreshed {
+            handle_model_migration_prompt_if_needed(
+                tui,
+                &mut config,
+                model.as_str(),
+                &app_event_tx,
+                &available_models,
+            )
+            .await
+        } else {
+            None
+        };
         if let Some(exit_info) = exit_info {
             app_server
                 .shutdown()
@@ -855,8 +874,17 @@ impl App {
         if let Some(updated_model) = config.model.clone() {
             model = updated_model;
         }
-        align_selected_model_provider_with_catalog(&mut config, model.as_str(), &available_models);
-        let model_catalog = Arc::new(ModelCatalog::new(available_models.clone()));
+        if bootstrap.model_catalog_source == ModelCatalogSource::Refreshed {
+            align_selected_model_provider_with_catalog(
+                &mut config,
+                model.as_str(),
+                &available_models,
+            );
+        }
+        let model_catalog = Arc::new(ModelCatalog::with_source(
+            available_models.clone(),
+            bootstrap.model_catalog_source,
+        ));
         let auth_mode = bootstrap.auth_mode;
         let has_chatgpt_account = bootstrap.has_chatgpt_account;
         let has_xedoc_backend_auth = matches!(auth_mode, Some(TelemetryAuthMode::Chatgpt));
@@ -1045,6 +1073,8 @@ See the Xedoc keymap documentation for supported actions and examples."
             config,
             launch_cwd,
             state_db,
+            provider_budget_refresh_generation: 0,
+            provider_budget_refresh_in_flight: false,
             cli_kv_overrides,
             harness_overrides,
             loader_overrides,
@@ -1135,6 +1165,9 @@ See the Xedoc keymap documentation for supported actions and examples."
             "tui startup initial frame scheduled"
         );
         app.refresh_startup_skills(&app_server);
+        if bootstrap.model_catalog_source == ModelCatalogSource::CachedSnapshot {
+            app.hydrate_startup_model_catalog(&app_server);
+        }
 
         let mut listen_for_app_server_events = true;
         let mut waiting_for_initial_session_configured = wait_for_initial_session_configured;

@@ -1275,41 +1275,7 @@ fn event_msg_preview(event: &EventMsg) -> Option<String> {
     }
 }
 
-/// Read the SessionMetaLine from the head of a rollout file for reuse by
-/// callers that need the session metadata (e.g. to derive a cwd for config).
-pub async fn read_session_meta_line(path: &Path) -> io::Result<SessionMetaLine> {
-    let mut lines = compression::open_rollout_line_reader(path).await?;
-    while let Some(line) = lines.next_line().await? {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(rollout_line) = serde_json::from_str::<RolloutLine>(trimmed) else {
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
-                crate::recorder::reject_unknown_thread_history_mode(&value)?;
-            }
-            continue;
-        };
-        match rollout_line.item {
-            RolloutItem::SessionMeta(session_meta_line) => return Ok(session_meta_line),
-            RolloutItem::ResponseItem(_) | RolloutItem::InterAgentCommunication(_) => {
-                return Err(io::Error::other(format!(
-                    "rollout at {} does not start with session metadata",
-                    path.display()
-                )));
-            }
-            RolloutItem::InterAgentCommunicationMetadata { .. }
-            | RolloutItem::Compacted(_)
-            | RolloutItem::TurnContext(_)
-            | RolloutItem::WorldState(_)
-            | RolloutItem::EventMsg(_) => {}
-        }
-    }
-    Err(io::Error::other(format!(
-        "rollout at {} is empty",
-        path.display()
-    )))
-}
+pub use crate::session_meta::read_session_meta_line;
 
 async fn file_modified_time(path: &Path) -> io::Result<Option<OffsetDateTime>> {
     Ok(compression::file_modified_time(path)
@@ -1443,12 +1409,12 @@ async fn find_thread_path_by_id_str_in_subdir(
                 ..Default::default()
             };
 
-            let results = file_search::run(
-                id_str,
-                vec![root.clone()],
-                options,
-                /*cancel_flag*/ None,
-            )
+            let id_str = id_str.to_string();
+            let results = tokio::task::spawn_blocking(move || {
+                file_search::run(&id_str, vec![root], options, /*cancel_flag*/ None)
+            })
+            .await
+            .map_err(io::Error::other)?
             .map_err(|e| io::Error::other(format!("file search failed: {e}")))?;
 
             let found = results
@@ -1497,37 +1463,44 @@ async fn find_rollout_path_by_id_from_filenames(
     let Ok(target) = Uuid::parse_str(id_str) else {
         return Ok(None);
     };
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let mut read_dir = match tokio::fs::read_dir(dir.as_path()).await {
-            Ok(read_dir) => read_dir,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-            Err(err) => return Err(err),
-        };
-        while let Some(entry) = read_dir.next_entry().await? {
-            let path = entry.path();
-            let file_type = entry.file_type().await?;
-            if file_type.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            if !file_type.is_file() {
-                continue;
-            }
-            let Some(rollout_file) = compression::RolloutFile::from_path(path) else {
-                continue;
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let mut stack = vec![root];
+        while let Some(dir) = stack.pop() {
+            let read_dir = match std::fs::read_dir(dir.as_path()) {
+                Ok(read_dir) => read_dir,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(err),
             };
-            let Some((_ts, id)) =
-                parse_timestamp_uuid_from_filename(rollout_file.plain_file_name())
-            else {
-                continue;
-            };
-            if id == target {
-                return Ok(Some(rollout_file.into_path()));
+            for entry in read_dir {
+                let entry = entry?;
+                let path = entry.path();
+                let file_type = entry.file_type()?;
+                if file_type.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if !file_type.is_file() {
+                    continue;
+                }
+                let file_name = entry.file_name();
+                let Some((_ts, id)) = file_name
+                    .to_str()
+                    .and_then(parse_timestamp_uuid_from_filename)
+                else {
+                    continue;
+                };
+                if id == target
+                    && let Some(rollout_file) = compression::RolloutFile::from_path(path)
+                {
+                    return Ok(Some(rollout_file.into_path()));
+                }
             }
         }
-    }
-    Ok(None)
+        Ok(None)
+    })
+    .await
+    .map_err(io::Error::other)?
 }
 
 /// Locate a recorded thread rollout file by its UUID string using the existing

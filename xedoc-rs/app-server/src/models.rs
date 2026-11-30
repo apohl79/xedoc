@@ -10,14 +10,22 @@ use xedoc_models_manager::manager::RefreshStrategy;
 use xedoc_protocol::openai_models::ModelPreset;
 use xedoc_protocol::openai_models::ReasoningEffortPreset;
 
-pub async fn supported_models(
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModelCatalogRead {
+    InMemory,
+    LoadIfNeeded,
+}
+
+pub(crate) async fn supported_models(
     thread_manager: Arc<ThreadManager>,
     include_hidden: bool,
+    catalog_read: ModelCatalogRead,
     http_client_factory: HttpClientFactory,
 ) -> Vec<Model> {
     let models_manager = thread_manager.get_models_manager();
     let presets = match models_manager.try_list_models() {
         Ok(presets) if !presets.is_empty() => presets,
+        _ if catalog_read == ModelCatalogRead::InMemory => Vec::new(),
         _ => {
             thread_manager
                 .list_models(RefreshStrategy::Offline, http_client_factory)

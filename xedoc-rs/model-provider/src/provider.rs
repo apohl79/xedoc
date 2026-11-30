@@ -421,7 +421,7 @@ impl ModelProvider for ConfiguredModelProvider {
 }
 
 impl ConfiguredModelProvider {
-    fn models_endpoint(&self) -> Arc<dyn ModelsEndpointClient> {
+    pub(super) fn models_endpoint(&self) -> Arc<dyn ModelsEndpointClient> {
         if self.info.is_native_deepseek() {
             return Arc::new(DeepSeekModelsEndpoint::new_with_api_key_source(
                 self.info.clone(),

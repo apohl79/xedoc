@@ -4,6 +4,7 @@ use super::*;
 use crate::app_event::AppEvent;
 use crate::chatwidget::rate_limits::RATE_LIMIT_SWITCH_PROMPT_VIEW_ID;
 use xedoc_protocol::config_types::ServiceTier;
+use xedoc_tui_settings::model_catalog::ModelCatalogSource;
 
 impl ChatWidget {
     /// Set the approval policy in the widget's config copy.
@@ -159,6 +160,10 @@ impl ChatWidget {
 
     pub fn set_model_catalog(&mut self, model_catalog: Arc<ModelCatalog>) {
         self.model_catalog = model_catalog;
+        self.refresh_effective_service_tier();
+        self.refresh_model_dependent_surfaces();
+        self.sync_personality_command_enabled();
+        self.request_redraw();
     }
 
     pub fn current_plan_type(&self) -> Option<PlanType> {
@@ -258,16 +263,15 @@ impl ChatWidget {
     }
 
     pub(super) fn current_model_supports_personality(&self) -> bool {
+        if self.model_catalog.source() == ModelCatalogSource::CachedSnapshot {
+            return true;
+        }
         let model = self.current_model();
         self.model_catalog
-            .try_list_models()
-            .ok()
-            .and_then(|models| {
-                models
-                    .into_iter()
-                    .find(|preset| preset.model == model)
-                    .map(|preset| preset.supports_personality)
-            })
+            .authoritative_models()
+            .iter()
+            .find(|preset| preset.model == model)
+            .map(|preset| preset.supports_personality)
             .unwrap_or(false)
     }
 
@@ -278,14 +282,10 @@ impl ChatWidget {
     pub(super) fn current_model_supports_images(&self) -> bool {
         let model = self.current_model();
         self.model_catalog
-            .try_list_models()
-            .ok()
-            .and_then(|models| {
-                models
-                    .into_iter()
-                    .find(|preset| preset.model == model)
-                    .map(|preset| preset.input_modalities.contains(&InputModality::Image))
-            })
+            .authoritative_models()
+            .iter()
+            .find(|preset| preset.model == model)
+            .map(|preset| preset.input_modalities.contains(&InputModality::Image))
             .unwrap_or(true)
     }
 

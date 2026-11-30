@@ -133,7 +133,7 @@ impl InMemoryThreadStore {
             source: params.source.clone(),
             thread_source: params.thread_source.clone(),
             model_provider: Some(params.metadata.model_provider.clone()),
-            base_instructions: Some(params.base_instructions.clone()),
+            base_instructions: params.base_instructions.clone(),
             dynamic_tools: (!params.dynamic_tools.is_empty()).then(|| params.dynamic_tools.clone()),
             selected_capability_roots: params.selected_capability_roots.clone(),
             history_mode: params.history_mode,
@@ -323,6 +323,30 @@ impl ThreadStore for InMemoryThreadStore {
 
     fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreFuture<'_, ()> {
         Box::pin(InMemoryThreadStore::create_thread(self, params))
+    }
+
+    fn supports_deferred_base_instructions(&self) -> bool {
+        true
+    }
+
+    fn set_base_instructions(
+        &self,
+        thread_id: ThreadId,
+        base_instructions: xedoc_protocol::models::BaseInstructions,
+    ) -> ThreadStoreFuture<'_, ()> {
+        Box::pin(async move {
+            let mut state = self.state.lock().await;
+            let history = state
+                .histories
+                .get_mut(&thread_id)
+                .ok_or(ThreadStoreError::ThreadNotFound { thread_id })?;
+            if let Some(RolloutItem::SessionMeta(meta)) = history.first_mut()
+                && meta.meta.base_instructions.is_none()
+            {
+                meta.meta.base_instructions = Some(base_instructions);
+            }
+            Ok(())
+        })
     }
 
     fn resume_thread(&self, params: ResumeThreadParams) -> ThreadStoreFuture<'_, ()> {

@@ -341,6 +341,20 @@ impl ThreadStore for LocalThreadStore {
         Box::pin(async move { live_writer::create_thread(self, params).await })
     }
 
+    fn supports_deferred_base_instructions(&self) -> bool {
+        true
+    }
+
+    fn set_base_instructions(
+        &self,
+        thread_id: ThreadId,
+        base_instructions: xedoc_protocol::models::BaseInstructions,
+    ) -> ThreadStoreFuture<'_, ()> {
+        Box::pin(async move {
+            live_writer::set_base_instructions(self, thread_id, base_instructions).await
+        })
+    }
+
     fn resume_thread(&self, params: ResumeThreadParams) -> ThreadStoreFuture<'_, ()> {
         Box::pin(async move { live_writer::resume_thread(self, params).await })
     }

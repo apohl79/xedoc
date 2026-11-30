@@ -189,6 +189,8 @@ use xedoc_protocol::error::XedocErr;
 pub(crate) mod ab_pairs;
 mod config_lock;
 pub(crate) mod context_window;
+mod deferred_model_catalog;
+mod deferred_submissions;
 mod handlers;
 mod inject;
 mod input_delivery;
@@ -214,6 +216,7 @@ pub(crate) mod turn_context;
 mod world_state;
 use self::config_lock::export_config_lock_if_configured;
 use self::config_lock::validate_config_lock_if_configured;
+use self::deferred_model_catalog::DeferredModelCatalog;
 use self::handlers::submission_loop;
 pub(crate) use self::input_queue::InputQueueActivity;
 pub(crate) use self::input_queue::TurnInput;
@@ -360,6 +363,7 @@ use xedoc_utils_absolute_path::AbsolutePathBuf;
 pub(crate) struct SessionIo {
     pub(crate) tx_sub: Sender<Submission>,
     pub(crate) rx_event: Receiver<Event>,
+    pub(crate) deferred_submissions: Option<Arc<deferred_submissions::DeferredSubmissions>>,
     // Last known status of the agent.
     pub(crate) agent_status: watch::Receiver<AgentStatus>,
     // Shared future for the background submission loop completion so multiple
@@ -673,29 +677,47 @@ impl Session {
         };
 
         let config = Arc::new(config);
+        let deferred_model_catalog = (matches!(
+            conversation_history,
+            InitialHistory::New | InitialHistory::Cleared
+        ) && !session_source.is_non_root_agent()
+            && config.model.is_some()
+            && !allow_provider_model_fallback
+            && config.config_lock_toml.is_none()
+            && config.config_lock_export_dir.is_none()
+            && (config.ephemeral || thread_store.supports_deferred_base_instructions()))
+        .then(|| DeferredModelCatalog::new(Arc::clone(&models_manager), Arc::clone(&config)));
         let refresh_strategy = if session_source.is_non_root_agent() {
             xedoc_models_manager::manager::RefreshStrategy::Offline
         } else {
             xedoc_models_manager::manager::RefreshStrategy::OnlineIfUncached
         };
-        if config.model.is_none()
-            || !matches!(
-                refresh_strategy,
-                xedoc_models_manager::manager::RefreshStrategy::Offline
-            )
+        if deferred_model_catalog.is_none()
+            && (config.model.is_none()
+                || !matches!(
+                    refresh_strategy,
+                    xedoc_models_manager::manager::RefreshStrategy::Offline
+                ))
         {
             let _ = models_manager
                 .list_models(refresh_strategy, config.http_client_factory())
                 .await;
         }
-        let model = models_manager
-            .get_default_model(
-                &config.model,
-                allow_provider_model_fallback,
-                refresh_strategy,
-                config.http_client_factory(),
-            )
-            .await;
+        let model = if deferred_model_catalog.is_some() {
+            config
+                .model
+                .clone()
+                .expect("deferred catalog has a configured model")
+        } else {
+            models_manager
+                .get_default_model(
+                    &config.model,
+                    allow_provider_model_fallback,
+                    refresh_strategy,
+                    config.http_client_factory(),
+                )
+                .await
+        };
         if allow_provider_model_fallback
             && let Some(requested_model) = config.model.as_ref()
             && model != *requested_model
@@ -748,13 +770,21 @@ impl Session {
             },
         };
         let fast_mode_enabled = config.features.enabled(Feature::FastMode);
-        let initial_service_tier_warning = unsupported_service_tier_warning(
-            config.service_tier.as_deref(),
-            fast_mode_enabled,
-            &model_info,
-        );
-        let service_tier =
-            get_service_tier(config.service_tier.clone(), fast_mode_enabled, &model_info);
+        let initial_service_tier_warning = deferred_model_catalog
+            .is_none()
+            .then(|| {
+                unsupported_service_tier_warning(
+                    config.service_tier.as_deref(),
+                    fast_mode_enabled,
+                    &model_info,
+                )
+            })
+            .flatten();
+        let service_tier = if deferred_model_catalog.is_some() {
+            config.service_tier.clone().filter(|_| fast_mode_enabled)
+        } else {
+            get_service_tier(config.service_tier.clone(), fast_mode_enabled, &model_info)
+        };
         let session_configuration = SessionConfiguration {
             provider: config.model_provider.clone(),
             collaboration_mode,
@@ -818,6 +848,7 @@ impl Session {
             thread_store,
             external_time_provider,
             multi_agent_version,
+            deferred_model_catalog,
         ))
         .await
         .map_err(|e| {
@@ -844,6 +875,10 @@ impl Session {
         let io = SessionIo {
             tx_sub,
             rx_event,
+            deferred_submissions: session
+                .deferred_model_catalog
+                .as_ref()
+                .map(|catalog| Arc::clone(&catalog.submissions)),
             agent_status: agent_status_rx,
             session_loop_termination: session_loop_termination_from_handle(session_loop_handle),
         };
@@ -897,10 +932,16 @@ impl SessionIo {
         if sub.trace.is_none() {
             sub.trace = current_span_w3c_trace_context();
         }
-        self.tx_sub
-            .send(sub)
-            .await
-            .map_err(|_| XedocErr::InternalAgentDied)?;
+        let admission = self
+            .deferred_submissions
+            .as_ref()
+            .map(|submissions| submissions.admit(&sub));
+        if self.tx_sub.send(sub).await.is_err() {
+            return Err(XedocErr::InternalAgentDied);
+        }
+        if let Some(admission) = admission {
+            admission.commit();
+        }
         Ok(())
     }
 
@@ -4246,11 +4287,23 @@ impl Session {
 
     pub async fn interrupt_task(self: &Arc<Self>) {
         info!("interrupt received: abort current task, if any");
+        let pending_events = match &self.deferred_model_catalog {
+            Some(catalog) => catalog.submissions.cancel_pending(),
+            None => Vec::new(),
+        };
+        if !pending_events.is_empty()
+            && let Some(prewarm) = self.take_session_startup_prewarm().await
+        {
+            prewarm.abort().await;
+        }
         let had_active_turn = self.active_turn.lock().await.is_some();
         self.cancel_scripted_interactions().await;
         self.abort_all_tasks(TurnAbortReason::Interrupted).await;
         if !had_active_turn {
             self.cancel_mcp_startup().await;
+        }
+        for event in pending_events {
+            self.send_event_raw(event).await;
         }
     }
 

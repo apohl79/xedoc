@@ -3,19 +3,23 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::OnceLock;
 
 use xedoc_api::Provider;
 use xedoc_api::SharedAuthProvider;
+use xedoc_http_client::HttpClientFactory;
 use xedoc_login::AuthManager;
 use xedoc_login::XedocAuth;
 use xedoc_model_provider_info::ModelProviderInfo;
 use xedoc_models_manager::manager::ModelsEndpointClient;
+use xedoc_models_manager::manager::ModelsEndpointFuture;
 use xedoc_models_manager::manager::OpenAiModelsManager;
 use xedoc_models_manager::manager::SharedModelsManager;
 use xedoc_protocol::account::ProviderAccount;
 use xedoc_protocol::error::EnvVarError;
 use xedoc_protocol::error::Result;
 use xedoc_protocol::error::XedocErr;
+use xedoc_protocol::openai_models::ModelInfo;
 use xedoc_protocol::openai_models::ModelsResponse;
 use xedoc_provider_anthropic::ANTHROPIC_OAUTH_TOKEN_ENDPOINT;
 use xedoc_provider_anthropic::AnthropicAccountPool;
@@ -35,9 +39,10 @@ use crate::provider::ProviderCapabilities;
 const ANTHROPIC_API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
 const ANTHROPIC_ACCOUNTS_PATH: [&str; 3] = ["providers", "anthropic", "accounts"];
 
+#[derive(Clone)]
 pub(crate) struct AnthropicModelProvider {
     configured: ConfiguredModelProvider,
-    oauth_accounts: Mutex<CachedOAuthAccounts>,
+    oauth_accounts: Arc<Mutex<CachedOAuthAccounts>>,
     credential_directory: Option<PathBuf>,
 }
 
@@ -75,6 +80,14 @@ struct CachedOAuthAccounts {
 }
 
 impl AnthropicModelProvider {
+    fn models_endpoint(&self) -> Arc<dyn ModelsEndpointClient> {
+        Arc::new(AnthropicModelsEndpoint {
+            provider: self.clone(),
+            configured_endpoint: self.configured.models_endpoint(),
+            endpoint: OnceLock::new(),
+        })
+    }
+
     fn oauth_models_endpoint(&self) -> Option<Arc<dyn ModelsEndpointClient>> {
         if !self.uses_oauth() {
             return None;
@@ -122,10 +135,10 @@ impl AnthropicModelProvider {
         };
         Self {
             configured,
-            oauth_accounts: Mutex::new(CachedOAuthAccounts {
+            oauth_accounts: Arc::new(Mutex::new(CachedOAuthAccounts {
                 loaded: None,
                 accounts: OAuthAccounts::Unavailable(unavailable_kind),
-            }),
+            })),
             credential_directory,
         }
     }
@@ -261,30 +274,87 @@ impl ModelProvider for AnthropicModelProvider {
         xedoc_home: PathBuf,
         config_model_catalog: Option<ModelsResponse>,
     ) -> SharedModelsManager {
-        if config_model_catalog.is_none()
-            && let Some(endpoint) = self.oauth_models_endpoint()
-        {
-            return Arc::new(OpenAiModelsManager::new(
-                xedoc_home, endpoint, /*auth_manager*/ None,
-            ));
+        if config_model_catalog.is_some() {
+            return self
+                .configured
+                .models_manager(xedoc_home, config_model_catalog);
         }
-        self.configured
-            .models_manager(xedoc_home, config_model_catalog)
+        Arc::new(OpenAiModelsManager::new(
+            xedoc_home,
+            self.models_endpoint(),
+            self.configured.auth_manager(),
+        ))
     }
 
     fn models_manager_without_cache(
         &self,
         config_model_catalog: Option<ModelsResponse>,
     ) -> SharedModelsManager {
-        if config_model_catalog.is_none()
-            && let Some(endpoint) = self.oauth_models_endpoint()
-        {
-            return Arc::new(OpenAiModelsManager::new_without_cache(
-                endpoint, /*auth_manager*/ None,
-            ));
+        if config_model_catalog.is_some() {
+            return self
+                .configured
+                .models_manager_without_cache(config_model_catalog);
         }
-        self.configured
-            .models_manager_without_cache(config_model_catalog)
+        Arc::new(OpenAiModelsManager::new_without_cache(
+            self.models_endpoint(),
+            self.configured.auth_manager(),
+        ))
+    }
+}
+
+struct AnthropicModelsEndpoint {
+    provider: AnthropicModelProvider,
+    configured_endpoint: Arc<dyn ModelsEndpointClient>,
+    endpoint: OnceLock<Arc<dyn ModelsEndpointClient>>,
+}
+
+impl AnthropicModelsEndpoint {
+    fn endpoint(&self) -> &Arc<dyn ModelsEndpointClient> {
+        // Cache scope and fetch must keep the same OAuth account across awaits.
+        self.endpoint.get_or_init(|| {
+            self.provider
+                .oauth_models_endpoint()
+                .unwrap_or_else(|| Arc::clone(&self.configured_endpoint))
+        })
+    }
+}
+
+impl fmt::Debug for AnthropicModelsEndpoint {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AnthropicModelsEndpoint")
+            .field("provider", &self.provider.info().name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ModelsEndpointClient for AnthropicModelsEndpoint {
+    fn cache_scope(&self) -> ModelsEndpointFuture<'_, Result<Option<String>>> {
+        Box::pin(async move { self.endpoint().cache_scope().await })
+    }
+
+    fn has_command_auth(&self) -> bool {
+        self.configured_endpoint.has_command_auth()
+    }
+
+    fn has_authoritative_remote_catalog(&self) -> bool {
+        self.configured_endpoint.has_authoritative_remote_catalog()
+    }
+
+    fn uses_xedoc_backend(&self) -> ModelsEndpointFuture<'_, bool> {
+        Box::pin(async move { self.endpoint().uses_xedoc_backend().await })
+    }
+
+    fn list_models<'a>(
+        &'a self,
+        client_version: &'a str,
+        http_client_factory: HttpClientFactory,
+    ) -> ModelsEndpointFuture<'a, Result<(Vec<ModelInfo>, Option<String>)>> {
+        Box::pin(async move {
+            self.endpoint()
+                .list_models(client_version, http_client_factory)
+                .await
+        })
     }
 }
 

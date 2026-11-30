@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app_event::ProviderApiKey;
+use crate::app_server_session::list_models_with_request_handle;
 use xedoc_app_server_protocol::LoginAccountParams;
 use xedoc_app_server_protocol::LoginAccountResponse;
 use xedoc_app_server_protocol::LoginAppBrand;
@@ -25,15 +26,28 @@ const OPENAI_PROVIDER_ID: &str = "openai";
 impl App {
     pub(super) async fn refresh_model_catalog(&mut self, app_server: &mut AppServerSession) {
         match app_server.refresh_models().await {
-            Ok(models) => {
-                let model_catalog = Arc::new(ModelCatalog::new(models));
-                self.model_catalog = Arc::clone(&model_catalog);
-                self.chat_widget.set_model_catalog(model_catalog);
-            }
+            Ok(models) => self.apply_model_catalog(models),
             Err(error) => self
                 .chat_widget
                 .add_error_message(format!("Failed to refresh model catalog: {error}")),
         }
+    }
+
+    pub(super) fn hydrate_startup_model_catalog(&self, app_server: &AppServerSession) {
+        let request_handle = app_server.request_handle();
+        let app_event_tx = self.app_event_tx.clone();
+        tokio::spawn(async move {
+            let result = list_models_with_request_handle(request_handle)
+                .await
+                .map_err(|error| error.to_string());
+            app_event_tx.send(AppEvent::StartupModelCatalogLoaded { result });
+        });
+    }
+
+    pub(super) fn apply_model_catalog(&mut self, models: Vec<ModelPreset>) {
+        let model_catalog = Arc::new(ModelCatalog::new(models));
+        self.model_catalog = Arc::clone(&model_catalog);
+        self.chat_widget.set_model_catalog(model_catalog);
     }
 
     pub(super) fn fetch_model_manager(&mut self, app_server: &AppServerSession, generation: u64) {

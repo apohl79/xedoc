@@ -118,6 +118,7 @@ pub(crate) async fn run_xedoc_thread_interactive(
     let caller_io = SessionIo {
         tx_sub: tx_ops,
         rx_event: rx_sub,
+        deferred_submissions: io.deferred_submissions.clone(),
         agent_status: io.agent_status.clone(),
         session_loop_termination: io.session_loop_termination.clone(),
     };
@@ -221,6 +222,7 @@ pub(crate) async fn run_xedoc_thread_one_shot(
         SessionIo {
             rx_event: rx_bridge,
             tx_sub: tx_closed,
+            deferred_submissions: None,
             agent_status,
             session_loop_termination,
         },

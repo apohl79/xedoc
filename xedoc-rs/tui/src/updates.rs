@@ -90,30 +90,18 @@ async fn fetch_latest_github_release_version() -> anyhow::Result<String> {
     extract_version_from_latest_tag(&latest_tag_name)
 }
 
-/// Returns the latest version to show in a popup, if it should be shown.
-/// Fetches the latest release synchronously so a fresh release is offered on
-/// the next start, and respects the user's dismissal choice for that version.
-pub async fn get_upgrade_version_for_popup(config: &Config) -> Option<String> {
+/// Returns the cached version to show in a popup, respecting per-version dismissal.
+/// App startup refreshes metadata after the popup closes to avoid racing dismissal writes.
+pub fn get_upgrade_version_for_popup(config: &Config) -> Option<String> {
     if !config.check_for_update_on_startup || is_source_build_version(xedoc_cli_version()) {
         return None;
     }
 
-    let latest_version = fetch_latest_github_release_version().await.ok()?;
-    let version_file = version_filepath(config);
-    let dismissed_version = read_version_info(&version_file)
-        .ok()
-        .and_then(|info| info.dismissed_version);
-    let is_dismissed = dismissed_version.as_deref() == Some(latest_version.as_str());
-    let info = VersionInfo {
-        latest_version: latest_version.clone(),
-        last_checked_at: Utc::now(),
-        dismissed_version,
-    };
-    if let Err(e) = write_version_info(&version_file, &info).await {
-        tracing::error!("Failed to update version: {e}");
-    }
-    if is_dismissed || !is_newer(&latest_version, xedoc_cli_version()).unwrap_or(false) {
+    let info = read_version_info(&version_filepath(config)).ok()?;
+    if info.dismissed_version.as_deref() == Some(info.latest_version.as_str())
+        || !is_newer(&info.latest_version, xedoc_cli_version()).unwrap_or(false)
+    {
         return None;
     }
-    Some(latest_version)
+    Some(info.latest_version)
 }

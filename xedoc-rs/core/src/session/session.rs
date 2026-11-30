@@ -58,6 +58,7 @@ pub(crate) struct Session {
     pub(crate) sub_agent_change_totals: Mutex<xedoc_protocol::protocol::SubAgentChangeTotals>,
     pub(crate) services: SessionServices,
     pub(super) next_internal_sub_id: AtomicU64,
+    pub(super) deferred_model_catalog: Option<DeferredModelCatalog>,
 }
 
 /// An operation parked until a matching scripted interaction response arrives.
@@ -626,6 +627,7 @@ impl Session {
         thread_store: Arc<dyn ThreadStore>,
         external_time_provider: Option<Arc<dyn TimeProvider>>,
         multi_agent_version: Option<MultiAgentVersion>,
+        deferred_model_catalog: Option<DeferredModelCatalog>,
     ) -> anyhow::Result<Arc<Self>> {
         debug!(
             "Configuring session: model={}; provider={:?}",
@@ -737,9 +739,11 @@ impl Session {
                             source: session_source,
                             thread_source: session_configuration.thread_source.clone(),
                             originator: session_configuration.originator.clone(),
-                            base_instructions: BaseInstructions {
+                            base_instructions: (deferred_model_catalog.is_none()
+                                || config.base_instructions.is_some())
+                            .then(|| BaseInstructions {
                                 text: session_configuration.base_instructions.clone(),
-                            },
+                            }),
                             dynamic_tools: session_configuration.dynamic_tools.clone(),
                             selected_capability_roots: selected_capability_roots.clone(),
                             multi_agent_version: initial_multi_agent_version,
@@ -1031,13 +1035,16 @@ impl Session {
                     err.message
                 );
             }
-            let thread_name =
+            let thread_name = if matches!(&initial_history, InitialHistory::Resumed(_)) {
                 thread_title_from_thread_store(live_thread_init.as_ref(), &thread_store, thread_id)
                     .instrument(info_span!(
                         "session_init.thread_name_lookup",
                         otel.name = "session_init.thread_name_lookup",
                     ))
-                    .await;
+                    .await
+            } else {
+                None
+            };
             session_configuration.thread_name = thread_name.clone();
             validate_config_lock_if_configured(&session_configuration).await?;
             export_config_lock_if_configured(&session_configuration, thread_id).await?;
@@ -1224,7 +1231,7 @@ impl Session {
                     .as_path()
                     .join("tool_outputs");
                 let optimizer = &config.token_usage_optimizer;
-                let _ = xedoc_tool_output_reduce::prune_spill_root(
+                xedoc_tool_output_reduce::schedule_spill_root_prune(
                     &root,
                     optimizer.spill_retention_days,
                     optimizer.spill_max_mib,
@@ -1251,6 +1258,7 @@ impl Session {
                 sub_agent_change_totals: Mutex::new(Default::default()),
                 services,
                 next_internal_sub_id: AtomicU64::new(0),
+                deferred_model_catalog,
             });
             if let Some(network_policy_decider_session) = network_policy_decider_session {
                 let mut guard = network_policy_decider_session.write().await;
@@ -1339,7 +1347,7 @@ impl Session {
                     mcp_connection_manager,
                 )
                 .await?;
-            sess.schedule_startup_prewarm(session_configuration.base_instructions.clone())
+            sess.schedule_startup_prewarm()
                 .await;
             let session_start_source = match &initial_history {
                 InitialHistory::Resumed(_) => xedoc_hooks::SessionStartSource::Resume,

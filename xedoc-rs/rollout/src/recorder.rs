@@ -98,7 +98,7 @@ pub enum RolloutRecorderParams {
         source: Box<SessionSource>,
         thread_source: Option<ThreadSource>,
         originator: String,
-        base_instructions: BaseInstructions,
+        base_instructions: Option<BaseInstructions>,
         dynamic_tools: Vec<DynamicToolSpec>,
         selected_capability_roots: Vec<SelectedCapabilityRoot>,
         multi_agent_version: Option<MultiAgentVersion>,
@@ -113,6 +113,10 @@ pub enum RolloutRecorderParams {
 
 enum RolloutCmd {
     AddItems(Vec<RolloutItem>),
+    SetBaseInstructions {
+        base_instructions: BaseInstructions,
+        ack: oneshot::Sender<std::io::Result<()>>,
+    },
     Persist {
         ack: oneshot::Sender<std::io::Result<()>>,
     },
@@ -192,7 +196,7 @@ impl RolloutRecorderParams {
             source: Box::new(source),
             thread_source,
             originator,
-            base_instructions,
+            base_instructions: Some(base_instructions),
             dynamic_tools,
             selected_capability_roots: Vec::new(),
             multi_agent_version: None,
@@ -200,6 +204,16 @@ impl RolloutRecorderParams {
             subagent_history_start_ordinal: None,
             initial_window_id: None,
         }
+    }
+
+    pub fn with_deferred_base_instructions(mut self) -> Self {
+        if let Self::Create {
+            base_instructions, ..
+        } = &mut self
+        {
+            *base_instructions = None;
+        }
+        self
     }
 
     pub fn with_session_id(mut self, session_id: SessionId) -> Self {
@@ -819,7 +833,7 @@ impl RolloutRecorder {
                     source: *source,
                     thread_source,
                     model_provider: Some(config.model_provider_id().to_string()),
-                    base_instructions: Some(base_instructions),
+                    base_instructions,
                     dynamic_tools: if dynamic_tools.is_empty() {
                         None
                     } else {
@@ -909,6 +923,26 @@ impl RolloutRecorder {
                     IoError::other(format!("failed to queue rollout items: {e}"))
                 })
             })
+    }
+
+    /// Resolves a deferred prompt, preserving the original prompt once it is known.
+    pub async fn set_base_instructions(
+        &self,
+        base_instructions: BaseInstructions,
+    ) -> std::io::Result<()> {
+        let (ack, result) = oneshot::channel();
+        self.tx
+            .send(RolloutCmd::SetBaseInstructions {
+                base_instructions,
+                ack,
+            })
+            .await
+            .map_err(|error| {
+                IoError::other(format!("failed to queue session instructions: {error}"))
+            })?;
+        result.await.map_err(|error| {
+            IoError::other(format!("failed waiting for session instructions: {error}"))
+        })?
     }
 
     /// Materialize the rollout file and persist all buffered items.
@@ -1589,6 +1623,22 @@ impl RolloutWriterState {
         self.pending_items.extend(items);
     }
 
+    async fn set_base_instructions(
+        &mut self,
+        base_instructions: BaseInstructions,
+    ) -> std::io::Result<()> {
+        if let Some(meta) = self.meta.as_mut() {
+            meta.base_instructions.get_or_insert(base_instructions);
+            return Ok(());
+        }
+        let mut meta = crate::list::read_session_meta_line(&self.rollout_path).await?;
+        if meta.meta.base_instructions.is_none() {
+            meta.meta.base_instructions = Some(base_instructions);
+            self.add_items(vec![RolloutItem::SessionMeta(meta)]);
+        }
+        self.flush().await
+    }
+
     async fn flush_if_materialized(&mut self) {
         if self.is_deferred() {
             return;
@@ -1749,6 +1799,12 @@ async fn rollout_writer(
             RolloutCmd::AddItems(items) => {
                 state.add_items(items);
                 state.flush_if_materialized().await;
+            }
+            RolloutCmd::SetBaseInstructions {
+                base_instructions,
+                ack,
+            } => {
+                let _ = ack.send(state.set_base_instructions(base_instructions).await);
             }
             RolloutCmd::Persist { ack } => {
                 let _ = ack.send(state.persist().await);

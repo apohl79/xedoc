@@ -43,7 +43,7 @@ pub(crate) async fn run_update_prompt_if_needed(
     let Some(update_action) = crate::update_action::get_update_action() else {
         return Ok(UpdatePromptOutcome::Continue);
     };
-    let Some(latest_version) = updates::get_upgrade_version_for_popup(config).await else {
+    let Some(latest_version) = updates::get_upgrade_version_for_popup(config) else {
         return Ok(UpdatePromptOutcome::Continue);
     };
 

@@ -6,7 +6,6 @@ use tokio_util::sync::CancellationToken;
 use tracing::error;
 use uuid::Uuid;
 use xedoc_async_utils::CancelErr;
-use xedoc_async_utils::OrCancelExt;
 use xedoc_network_proxy::PROXY_ACTIVE_ENV_KEY;
 use xedoc_utils_absolute_path::AbsolutePathBuf;
 
@@ -103,6 +102,9 @@ pub(crate) async fn execute_user_shell_command(
     cancellation_token: CancellationToken,
     mode: UserShellCommandMode,
 ) {
+    if cancellation_token.is_cancelled() {
+        return;
+    }
     session
         .services
         .session_telemetry
@@ -245,9 +247,11 @@ pub(crate) async fn execute_user_shell_command(
         tx_event: session.get_tx_event(),
     });
 
-    let exec_result = execute_exec_request(exec_env, stdout_stream, /*after_spawn*/ None)
-        .or_cancel(&cancellation_token)
-        .await;
+    let exec_result = tokio::select! {
+        biased;
+        _ = cancellation_token.cancelled() => Err(CancelErr::Cancelled),
+        result = execute_exec_request(exec_env, stdout_stream, /*after_spawn*/ None) => Ok(result),
+    };
 
     match exec_result {
         Err(CancelErr::Cancelled) => {

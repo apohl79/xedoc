@@ -1,4 +1,5 @@
 use super::*;
+use crate::models::ModelCatalogRead;
 use futures::StreamExt;
 use xedoc_core::config::permission_profile_catalog;
 use xedoc_models_manager::manager::RefreshStrategy;
@@ -232,9 +233,10 @@ impl CatalogRequestProcessor {
             limit,
             cursor,
             include_hidden,
+            cached_only,
         } = params;
         let models_manager = thread_manager.get_models_manager();
-        if cursor.is_none() {
+        if cursor.is_none() && !cached_only {
             // The models refresh worker keeps the cache fresh in the background; forcing an
             // online fetch here blocks TUI startup on a sequential round trip to every provider.
             models_manager
@@ -247,6 +249,11 @@ impl CatalogRequestProcessor {
         let models = supported_models(
             thread_manager,
             include_hidden.unwrap_or(false),
+            if cached_only {
+                ModelCatalogRead::InMemory
+            } else {
+                ModelCatalogRead::LoadIfNeeded
+            },
             http_client_factory,
         )
         .await;
@@ -601,11 +608,9 @@ impl CatalogRequestProcessor {
             let plugins_enabled = config.features.enabled(Feature::Plugins);
             let plugin_hooks = if plugins_enabled {
                 let plugins_input = config.plugins_config_input();
-                let plugin_outcome = plugins_manager.plugins_for_config(&plugins_input).await;
-                xedoc_core_plugins::PluginHookLoadOutcome {
-                    hook_sources: plugin_outcome.effective_plugin_hook_sources(),
-                    hook_load_warnings: plugin_outcome.effective_plugin_hook_warnings(),
-                }
+                plugins_manager
+                    .plugin_hooks_for_layer_stack(&config.config_layer_stack, &plugins_input)
+                    .await
             } else {
                 xedoc_core_plugins::PluginHookLoadOutcome::default()
             };

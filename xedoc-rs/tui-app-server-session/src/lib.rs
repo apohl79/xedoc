@@ -4,12 +4,14 @@
 //! request/response plumbing out of `App` and `ChatWidget`.
 
 mod fs;
+mod model_catalog;
 mod permission_compat;
 mod terminal_visualization_instructions;
 
 use color_eyre::eyre::ContextCompat;
 use color_eyre::eyre::Result;
 use color_eyre::eyre::WrapErr;
+pub use model_catalog::list_models_with_request_handle;
 use permission_compat::legacy_compatible_permission_profile;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -140,6 +142,7 @@ use xedoc_protocol::openai_models::ModelUpgrade;
 use xedoc_protocol::openai_models::ReasoningEffortPreset;
 use xedoc_protocol::protocol::SubAgentSource;
 pub use xedoc_tui_events::AppServerStartedThread;
+pub use xedoc_tui_settings::model_catalog::ModelCatalogSource;
 use xedoc_tui_settings::service_tier_resolution;
 use xedoc_tui_status::status::StatusAccountDisplay;
 use xedoc_tui_status::status::plan_type_display_name;
@@ -207,6 +210,13 @@ pub struct AppServerBootstrap {
     pub default_model: String,
     pub has_chatgpt_account: bool,
     pub available_models: Vec<ModelPreset>,
+    pub model_catalog_source: ModelCatalogSource,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BootstrapMode {
+    StartFresh,
+    ResumeOrFork,
 }
 
 pub struct AppServerSession {
@@ -218,6 +228,7 @@ pub struct AppServerSession {
     synced_environment_variables: HashMap<String, BTreeMap<String, String>>,
     default_model: Option<String>,
     available_models: Vec<ModelPreset>,
+    model_catalog_source: ModelCatalogSource,
     managed_new_thread_defaults: Option<NewThreadModelDefaults>,
 }
 
@@ -283,6 +294,7 @@ impl AppServerSession {
             synced_environment_variables: HashMap::new(),
             default_model: None,
             available_models: Vec::new(),
+            model_catalog_source: ModelCatalogSource::Refreshed,
             managed_new_thread_defaults: None,
         }
     }
@@ -325,8 +337,21 @@ impl AppServerSession {
     }
 
     #[tracing::instrument(level = "info", skip_all)]
-    pub async fn bootstrap(&mut self, config: &Config) -> Result<AppServerBootstrap> {
+    pub async fn bootstrap(
+        &mut self,
+        config: &Config,
+        mode: BootstrapMode,
+    ) -> Result<AppServerBootstrap> {
         let started_at = Instant::now();
+        let cached_only = mode == BootstrapMode::StartFresh
+            && config.model.is_some()
+            && config.config_lock_toml.is_none()
+            && config.config_lock_export_dir.is_none();
+        let model_catalog_source = if cached_only {
+            ModelCatalogSource::CachedSnapshot
+        } else {
+            ModelCatalogSource::Refreshed
+        };
         let account_started_at = Instant::now();
         let account = self.read_account().await?;
         tracing::info!(
@@ -348,6 +373,7 @@ impl AppServerSession {
                             cursor: None,
                             limit: None,
                             include_hidden: Some(true),
+                            cached_only,
                         },
                     })
                     .await
@@ -376,6 +402,7 @@ impl AppServerSession {
             duration_ms = %catalog_started_at.elapsed().as_millis(),
             model_count = models.data.len(),
             has_model_requirements = requirements.requirements.is_some(),
+            cached_only,
             "tui bootstrap model catalog and requirements loaded"
         );
         self.managed_new_thread_defaults = requirements
@@ -400,6 +427,7 @@ impl AppServerSession {
             .wrap_err("model/list returned no models for TUI bootstrap")?;
         self.default_model = Some(default_model.clone());
         self.available_models = available_models.clone();
+        self.model_catalog_source = model_catalog_source;
         tracing::info!(
             duration_ms = %started_at.elapsed().as_millis(),
             available_model_count = available_models.len(),
@@ -438,40 +466,8 @@ impl AppServerSession {
             default_model,
             has_chatgpt_account,
             available_models,
+            model_catalog_source,
         })
-    }
-
-    pub async fn refresh_models(&mut self) -> Result<Vec<ModelPreset>> {
-        let request_id = self.next_request_id();
-        let response = self
-            .client
-            .request_typed::<ModelListResponse>(ClientRequest::ModelList {
-                request_id,
-                params: ModelListParams {
-                    cursor: None,
-                    limit: None,
-                    include_hidden: Some(true),
-                },
-            })
-            .await
-            .map_err(|err| {
-                bootstrap_request_error("model/list failed while refreshing models", err)
-            })?;
-        let models = response
-            .data
-            .into_iter()
-            .map(model_preset_from_api_model)
-            .collect::<Vec<_>>();
-        self.available_models = models.clone();
-        if let Some(default_model) = models
-            .iter()
-            .find(|model| model.is_default)
-            .map(|model| model.model.clone())
-            .or_else(|| models.first().map(|model| model.model.clone()))
-        {
-            self.default_model = Some(default_model);
-        }
-        Ok(models)
     }
 
     pub fn managed_new_thread_defaults(&self) -> Option<&NewThreadModelDefaults> {
@@ -686,6 +682,11 @@ impl AppServerSession {
     }
 
     pub fn session_config_with_effective_service_tier(&self, config: &Config) -> Config {
+        if self.model_catalog_source == ModelCatalogSource::CachedSnapshot {
+            // The server resolves metadata before the first turn; a partial snapshot must not
+            // erase a requested tier before that authoritative normalization can happen.
+            return config.clone();
+        }
         let Some(model) = config.model.as_deref().or(self.default_model.as_deref()) else {
             return config.clone();
         };

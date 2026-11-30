@@ -9,6 +9,7 @@ mod log;
 mod normalize;
 mod spill;
 pub use spill::prune_spill_root;
+pub use spill::schedule_spill_root_prune;
 
 use sha2::Digest;
 use sha2::Sha256;

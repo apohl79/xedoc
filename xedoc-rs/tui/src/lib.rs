@@ -1592,8 +1592,16 @@ async fn run_ratatui_app(
         app_server_target = ?app_server_target,
         "tui bootstrap prefetch started"
     );
+    let bootstrap_mode = if matches!(
+        &session_selection,
+        resume_picker::SessionSelection::StartFresh | resume_picker::SessionSelection::Exit
+    ) {
+        app_server_session::BootstrapMode::StartFresh
+    } else {
+        app_server_session::BootstrapMode::ResumeOrFork
+    };
     let (startup_bootstrap, startup_hooks_entry) = tokio::join!(
-        app_server.bootstrap(&config),
+        app_server.bootstrap(&config, bootstrap_mode),
         load_startup_hooks_review_entry(hooks_request_handle, hooks_cwd),
     );
     let startup_bootstrap = Some(startup_bootstrap?);

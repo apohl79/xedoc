@@ -323,25 +323,18 @@ impl Session {
         let cancellation_token = CancellationToken::new();
         let done = Arc::new(Notify::new());
 
-        let pending_items = self.input_queue.get_pending_input(&self.active_turn).await;
-        let turn_state = {
-            let mut active = self.active_turn.lock().await;
-            let turn = active.get_or_insert_with(ActiveTurn::default);
-            debug_assert!(turn.task.is_none());
-            Arc::clone(&turn.turn_state)
-        };
-        turn_state.lock().await.token_usage_at_turn_start = token_usage_at_turn_start.clone();
-        self.input_queue
-            .extend_pending_input_for_turn_state(turn_state.as_ref(), pending_items)
-            .await;
-        self.emit_turn_start_lifecycle(turn_context.as_ref(), &token_usage_at_turn_start)
-            .await;
-
         let turn_extension_data = Arc::clone(&turn_context.extension_data);
         let mut active = self.active_turn.lock().await;
+        if !self.claim_deferred_submission(&turn_context.sub_id) {
+            if active.as_ref().is_some_and(|turn| turn.task.is_none()) {
+                *active = None;
+            }
+            return;
+        }
         let turn = active.get_or_insert_with(ActiveTurn::default);
         debug_assert!(turn.task.is_none());
         turn.has_user_input = has_user_input;
+        let turn_state = Arc::clone(&turn.turn_state);
         let agent_execution_guard = self.services.agent_control.execution_guard(
             turn_context.multi_agent_version,
             &turn_context.session_source,
@@ -355,6 +348,7 @@ impl Session {
         let task_for_run = Arc::clone(&task);
         let task_input = input;
         let task_cancellation_token = cancellation_token.child_token();
+        let (start_task_tx, start_task_rx) = tokio::sync::oneshot::channel::<()>();
         // Task-owned turn spans keep a core-owned span open for the
         // full task lifecycle after the submission dispatch span ends.
         let reasoning_effort = turn_context.effective_reasoning_effort_for_tracing();
@@ -376,16 +370,44 @@ impl Session {
         let handle = tokio::spawn(
             async move {
                 let ctx_for_finish = Arc::clone(&ctx);
-                let task_result = task_for_run
-                    .run(
-                        Arc::clone(&session_ctx),
-                        ctx,
-                        task_input,
-                        task_cancellation_token.child_token(),
-                    )
-                    .instrument(trace_span!("session_task.run"))
-                    .await;
                 let sess = session_ctx.clone_session();
+                let setup = async {
+                    if start_task_rx.await.is_err() {
+                        return false;
+                    }
+                    sess.input_queue
+                        .initialize_turn_state(
+                            turn_state.as_ref(),
+                            token_usage_at_turn_start.clone(),
+                            &task_cancellation_token,
+                        )
+                        .await;
+                    if task_cancellation_token.is_cancelled() {
+                        return false;
+                    }
+                    sess.emit_turn_start_lifecycle(ctx.as_ref(), &token_usage_at_turn_start)
+                        .await;
+                    true
+                };
+                let setup_completed = tokio::select! {
+                    biased;
+                    _ = task_cancellation_token.cancelled() => false,
+                    completed = setup => completed,
+                };
+                let task_result =
+                    if setup_completed && !task_cancellation_token.is_cancelled() {
+                        task_for_run
+                            .run(
+                                Arc::clone(&session_ctx),
+                                ctx,
+                                task_input,
+                                task_cancellation_token.child_token(),
+                            )
+                            .instrument(trace_span!("session_task.run"))
+                            .await
+                    } else {
+                        Err(XedocErr::TurnAborted)
+                    };
                 if let Err(err) = sess.flush_rollout().await {
                     warn!("failed to flush rollout before completing turn: {err}");
                     sess.send_event(
@@ -423,6 +445,7 @@ impl Session {
             _timer: timer,
         };
         turn.task = Some(running_task);
+        let _ = start_task_tx.send(());
     }
 
     /// Starts a regular turn when the session is idle and pending work is waiting.

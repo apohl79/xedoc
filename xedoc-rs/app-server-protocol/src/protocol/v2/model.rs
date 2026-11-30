@@ -672,6 +672,9 @@ pub struct ModelListParams {
     /// When true, include models that are hidden from the default picker list.
     #[ts(optional = nullable)]
     pub include_hidden: Option<bool>,
+    /// Return only the current in-memory snapshot without loading or refreshing the catalog.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cached_only: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]

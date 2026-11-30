@@ -182,7 +182,7 @@ impl SessionStartupPrewarmHandle {
 }
 
 impl Session {
-    pub(crate) async fn schedule_startup_prewarm(self: &Arc<Self>, base_instructions: String) {
+    pub(crate) async fn schedule_startup_prewarm(self: &Arc<Self>) {
         if !self
             .services
             .model_client
@@ -206,9 +206,7 @@ impl Session {
         let startup_prewarm_session = Arc::clone(self);
         let startup_prewarm = tokio::spawn(
             async move {
-                let result =
-                    schedule_startup_prewarm_inner(startup_prewarm_session, base_instructions)
-                        .await;
+                let result = schedule_startup_prewarm_inner(startup_prewarm_session).await;
                 let status = if result.is_ok() { "ready" } else { "failed" };
                 session_telemetry.record_startup_phase(
                     "startup_prewarm_total",
@@ -252,10 +250,8 @@ impl Session {
     }
 }
 
-async fn schedule_startup_prewarm_inner(
-    session: Arc<Session>,
-    base_instructions: String,
-) -> XedocResult<ModelClientSession> {
+async fn schedule_startup_prewarm_inner(session: Arc<Session>) -> XedocResult<ModelClientSession> {
+    session.ensure_model_catalog_ready().await?;
     let prewarm_started_at = Instant::now();
     let startup_turn_context = session
         .new_startup_prewarm_turn_with_sub_id(INITIAL_SUBMIT_ID.to_owned())
@@ -288,7 +284,7 @@ async fn schedule_startup_prewarm_inner(
         startup_router.as_ref(),
         startup_turn_context.as_ref(),
         BaseInstructions {
-            text: base_instructions,
+            text: startup_turn_context.base_instructions.clone(),
         },
     );
     startup_turn_context.session_telemetry.record_startup_phase(

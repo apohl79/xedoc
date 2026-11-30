@@ -2,6 +2,7 @@ use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
 use xedoc_protocol::ThreadId;
+use xedoc_protocol::models::BaseInstructions;
 use xedoc_protocol::protocol::ThreadHistoryMode;
 
 use crate::AppendThreadItemsParams;
@@ -47,6 +48,24 @@ pub trait ThreadStore: Any + Send + Sync {
 
     /// Creates a new live thread.
     fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreFuture<'_, ()>;
+
+    /// Whether a new thread can persist its resolved base instructions after creation.
+    fn supports_deferred_base_instructions(&self) -> bool {
+        false
+    }
+
+    /// Fills missing base instructions without replacing an already resolved session prompt.
+    fn set_base_instructions(
+        &self,
+        _thread_id: ThreadId,
+        _base_instructions: BaseInstructions,
+    ) -> ThreadStoreFuture<'_, ()> {
+        Box::pin(async {
+            Err(ThreadStoreError::Unsupported {
+                operation: "set_base_instructions",
+            })
+        })
+    }
 
     /// Reopens an existing thread for live appends.
     fn resume_thread(&self, params: ResumeThreadParams) -> ThreadStoreFuture<'_, ()>;

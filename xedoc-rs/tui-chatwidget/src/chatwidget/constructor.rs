@@ -67,7 +67,7 @@ impl ChatWidget {
         let effective_service_tier = crate::service_tier_resolution::effective_service_tier(
             &config,
             &header_model,
-            &model_catalog.try_list_models().unwrap_or_default(),
+            model_catalog.authoritative_models(),
         );
         let current_terminal_info = terminal_info();
         let runtime_keymap = RuntimeKeymap::from_config(&config.tui_keymap).ok();
