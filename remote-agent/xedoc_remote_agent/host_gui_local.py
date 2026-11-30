@@ -16,6 +16,7 @@ class LocalHostServer(ThreadingHTTPServer):
     secure = False
     tls_context = None
     device_pairing = None
+    hostname = "local"
 
     def __init__(self, remote_server):
         self.pairing_server = remote_server

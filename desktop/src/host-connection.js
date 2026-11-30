@@ -102,7 +102,7 @@ class HostConnection {
     // of the window controls overlay. Website panels and the error overlay are child views above it.
     this.window = new BrowserWindow({
       width: 1200, height: 800, minWidth: 720, minHeight: 480, show: false,
-      title: windowTitle(url), backgroundColor: background,
+      title: isLocalHost ? "local" : windowTitle(url), backgroundColor: background,
       titleBarStyle: "hidden",
       titleBarOverlay: { color: background, symbolColor: "#a0b3c5", height: 30 },
       webPreferences: {
@@ -233,8 +233,7 @@ class HostConnection {
     if (this.isLocalHost && local) {
       this.url = local.url;
       this.localAccessToken = local.token;
-      const { host } = new URL(this.url);
-      this.window.setTitle(new URL(this.url).port ? host : `${host}:80`);
+      this.window.setTitle("local");
     }
     configureSession(session.fromPartition(this.partition), this.contents, new URL(this.url).origin);
     if (!this.isLocalHost) {
@@ -314,7 +313,7 @@ class HostConnection {
         this.receiveBrowserAutomation(event);
         break;
       default:
-        notifications.receive(event, this.url, this.username);
+        notifications.receive(event, this.url, this.username, this.isLocalHost ? "local" : undefined);
     }
   }
 

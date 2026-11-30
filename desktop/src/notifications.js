@@ -23,17 +23,16 @@ function onOpenSession(handler) {
   openSession = handler;
 }
 
-function receive(event, host, username) {
+function receive(event, host, username, hostname) {
   const kind = event?.kind;
   if (!["inputNeeded", "turnFinished"].includes(kind) || !username || event.username !== username) return;
   const route = sessionRoute({ ...event, host });
   if (!route || !Notification.isSupported()) return;
   const identifier = `${host}:${username}:${route.threadId}:${kind}`;
   delivered.get(identifier)?.close();
-  const hostname = displayHostName(new URL(host).hostname);
   const notification = new Notification({
     title: kind === "inputNeeded" ? "Xedoc needs your input" : "Xedoc turn finished",
-    body: `${hostname} · ${route.projectName.slice(0, 120)}`,
+    body: `${hostname ?? displayHostName(new URL(host).hostname)} · ${route.projectName.slice(0, 120)}`,
   });
   // Keep a reference until the alert closes so its click handler stays alive.
   delivered.set(identifier, notification);

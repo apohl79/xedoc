@@ -17,7 +17,7 @@ let discovery = { hosts: [], scanning: true, status: "Checking paired hosts…" 
 function hostRow(host) {
   const row = $("host-row").content.firstElementChild.cloneNode(true);
   row.querySelector(".name").textContent = displayHostName(host.hostname);
-  row.querySelector(".url").textContent = host.url;
+  row.querySelector(".url").textContent = host === localHost ? "No setup required" : host.url;
   row.querySelector(".route").textContent = host.route === "bridge" ? "Bridge" : "Direct";
   row.addEventListener("click", () => api.invoke("select", host.url));
   return row;

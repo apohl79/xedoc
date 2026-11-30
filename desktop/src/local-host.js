@@ -113,8 +113,7 @@ function localAccess() {
 
 function readLocalHost() {
   const access = localAccess();
-  const name = process.platform === "darwin" ? "This Mac" : "This computer";
-  return access && { hostname: `${name} — no setup required`, url: access.url, route: "direct" };
+  return access && { hostname: "local", url: access.url, route: "direct" };
 }
 
 function pairingError(message) {
