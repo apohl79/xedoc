@@ -349,7 +349,7 @@
   }
 
   function setSidebarOpen(open) {
-    if (!open && byId("sidebar-menu").matches(":popover-open")) return;
+    if (!open && byId("navigation").matches(":popover-open")) return;
     const hostView = byId("host-view");
     hostView.classList.toggle("sidebar-open", open);
     hostView.classList.toggle("sidebar-hidden", !sidebarLocked);
@@ -379,7 +379,7 @@
     if (!sidebarLocked && !byId("sidebar").contains(event.relatedTarget)
       && !byId("sidebar").matches(":hover")) setSidebarOpen(false);
   });
-  byId("sidebar-menu").addEventListener("toggle", (event) => {
+  byId("navigation").addEventListener("toggle", (event) => {
     if (event.newState === "closed" && !sidebarLocked
       && !byId("sidebar").contains(document.activeElement)
       && !byId("sidebar").matches(":hover")) setSidebarOpen(false);
@@ -490,7 +490,7 @@
     byId("session-frames").replaceChildren();
     pluginPanels.clear();
     byId("host-view").hidden = true;
-    byId("navigation").hidden = true;
+    byId("host-actions-button").hidden = true;
     byId("access-view").hidden = false;
     byId("access-view").firstElementChild.textContent = "Reconnect to this host from your paired device.";
     document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
@@ -574,7 +574,7 @@
     byId("access-view").hidden = true;
     byId("host-view").hidden = false;
     setSidebarLocked(sidebarLocked);
-    byId("navigation").hidden = false;
+    byId("host-actions-button").hidden = false;
     const admin = state.account.role === "admin";
     updates.setAccount(state.account);
     byId("instant-chat").hidden = !admin;

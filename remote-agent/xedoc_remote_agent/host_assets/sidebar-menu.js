@@ -1,7 +1,7 @@
 "use strict";
 (() => {
-  const button = document.getElementById("navigation");
-  const menu = document.getElementById("sidebar-menu");
+  const button = document.getElementById("host-actions-button");
+  const menu = document.getElementById("navigation");
   const items = () => [...menu.querySelectorAll("button")].filter((item) => !item.hidden && !item.disabled);
 
   menu.addEventListener("toggle", (event) => {

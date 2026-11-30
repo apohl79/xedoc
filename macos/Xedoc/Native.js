@@ -22,7 +22,7 @@
       button.id = "native-pair-device";
       button.type = "button";
       button.setAttribute("role", "menuitem");
-      button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="5"/><path d="m11.5 11.5 9 9m-3-3 3-3m-6 0 3-3"/></svg><span>Pair device</span>';
+      button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="5"/><path d="m11.5 11.5 9 9m-3-3 3-3m-6 0 3-3"/></svg>';
       button.title = "Pair another device with this host";
       button.setAttribute("aria-label", "Pair device");
       button.addEventListener("click", () => send({ kind: "pairDevice" }));
@@ -32,9 +32,11 @@
   document.addEventListener("DOMContentLoaded", () => {
     const style = document.createElement("style");
     style.textContent = `
-      #sidebar .sidebar-brand { padding-left: 76px; }
+      #sidebar .sidebar-brand { padding-left: 52px; }
+      #sidebar .sidebar-brand-label { justify-content: flex-start; }
       #sidebar .sidebar-brand strong { display: none; }
-      #sidebar #host-name-button { padding-left: 0; }
+      #sidebar #host-name-button { margin: 0 auto 0 0; padding-left: 0; text-align: left; }
+      #sidebar #host-actions-button { margin-left: auto; }
       #sidebar .brand-mark { display: none; }
       #host-view { padding-left: 222px; }
       #sidebar { left: 2px; transform: translateX(calc(-100% - 2px)); }
