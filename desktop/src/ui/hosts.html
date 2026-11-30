@@ -15,6 +15,7 @@
       <p class="secondary">Connect to a Xedoc host</p>
     </div>
     <button id="pair-host" type="button">Pair a host</button>
+    <button id="manage-hosts" type="button">Manage pairings</button>
     <button id="refresh" type="button" title="Refresh hosts" aria-label="Refresh hosts">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
     </button>
@@ -113,6 +114,22 @@
         <span id="pairing-working" class="spinner" role="status" aria-label="Pairing" hidden></span>
         <button id="pairing-next" class="primary" type="button"></button>
       </div>
+    </div>
+  </dialog>
+  <dialog id="manage-pairings" aria-labelledby="manage-title">
+    <div class="stack dialog-body">
+      <h1 id="manage-title">Manage pairings</h1>
+      <div id="saved-pairings" class="stack scroll"></div>
+      <div id="unpair-confirmation" class="stack" hidden>
+        <h2 id="unpair-title"></h2>
+        <p>Remove direct and bridge access for this host and its agents? Open host windows will close. A new invitation is required to pair again.</p>
+        <div class="actions">
+          <button id="unpair-cancel" type="button">Cancel</button>
+          <button id="unpair-confirm" class="destructive" type="button">Unpair host</button>
+        </div>
+      </div>
+      <p id="unpair-status" class="secondary" role="status" hidden></p>
+      <div class="actions"><span class="spacer"></span><button id="manage-close" type="button">Done</button></div>
     </div>
   </dialog>
   <script src="host-display-name.js"></script>

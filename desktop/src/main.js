@@ -53,6 +53,23 @@ function showHosts() {
       discovery.scan();
       return readLocalHost();
     },
+    pairings: () => {
+      try { return { hosts: pairing.savedPairings() }; } catch (error) { return failure(error); }
+    },
+    unpair: async (origin) => {
+      try {
+        const result = await pairing.unpair(String(origin), (origins) => {
+          for (const value of origins) state.set(`hostView:${new URL(value).href}`, undefined);
+          state.set("connectedHosts", state.stringArray("connectedHosts").filter((url) =>
+            !origins.some((value) => sameOrigin(url, value))));
+          for (const [key, connection] of connections) {
+            if (origins.some((value) => sameOrigin(key, value))) dispose(key, connection);
+          }
+        });
+        discovery.scan();
+        return result;
+      } catch (error) { return failure(error); }
+    },
     select: (url) => {
       openHost(url);
       pairingDismissDisabled = false;

@@ -597,6 +597,9 @@ class HostHandler(BaseHTTPRequestHandler):
                     "pairingId": hashlib.sha256(ssl.PEM_cert_to_DER_cert(
                         HostDevicePairing(self.server.workspaces.home).ca_path.read_text()
                     )).hexdigest() if self.server.secure else "",
+                    "pairingCA": base64.b64encode(ssl.PEM_cert_to_DER_cert(
+                        HostDevicePairing(self.server.workspaces.home).ca_path.read_text()
+                    )).decode() if self.server.secure else "",
                 })
                 return
             if self.command == "GET" and path == "/ca.crt":
@@ -659,6 +662,11 @@ class HostHandler(BaseHTTPRequestHandler):
             account = self.server.auth.account(token)
             admin = account["role"] == "admin"
             service = self.server.workspaces
+            if path in {"/api/hosts/paired", "/api/hosts/unpair", "/api/device/unpair"}:
+                from .host_unpair import unpair_request
+
+                unpair_request(self, path, body, account, local_token)
+                return
             can_configure_discovery = local_token is not None and admin
             if path == "/api/settings/discovery":
                 if not can_configure_discovery:

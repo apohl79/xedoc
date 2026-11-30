@@ -232,7 +232,12 @@ class HostDevicePairing:
                 (hashlib.sha256(der).hexdigest(), name, expires.timestamp(), row[2]),
             )
             connection.execute("UPDATE invite SET expires=0 WHERE id=1")
-        return {"certificate": base64.b64encode(der).decode()}
+        return {
+            "certificate": base64.b64encode(der).decode(),
+            "pairingCA": base64.b64encode(
+                authority.public_bytes(serialization.Encoding.DER)
+            ).decode(),
+        }
 
     def allowed(self, certificate: bytes | None) -> bool:
         if not certificate:

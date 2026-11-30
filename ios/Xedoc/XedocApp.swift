@@ -47,6 +47,7 @@ private struct HostSelector: View {
     @State private var address = ""
     @State private var invalidAddress = false
     @State private var pairing = false
+    @State private var managingPairings = false
 
     var body: some View {
         List {
@@ -89,7 +90,11 @@ private struct HostSelector: View {
         }
         .navigationTitle("Hosts")
         .toolbar {
+            Button("Manage pairings", systemImage: "key.horizontal") { managingPairings = true }
             Button("Refresh hosts", systemImage: "arrow.clockwise") { discovery.scan() }
+        }
+        .sheet(isPresented: $managingPairings, onDismiss: { discovery.scan() }) {
+            HostUnpairingView()
         }
         .sheet(isPresented: $pairing, onDismiss: { discovery.scan() }) {
             HostPairingView { url in select(DiscoveredHost(hostname: url.host ?? "Host", url: url)) }

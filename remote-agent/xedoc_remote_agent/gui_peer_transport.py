@@ -1,6 +1,7 @@
 """Carry signed broker requests over the paired Host GUI's HTTPS route."""
 
 import base64
+import hashlib
 import http.client
 import json
 import os
@@ -51,6 +52,13 @@ def _trust(value):
     return dict(value)
 
 
+def _device_fingerprints(record):
+    values = set(record.get("boundDevices", []))
+    if "boundDevice" in record:
+        values.add(hashlib.sha256(_der(record["boundDevice"])).hexdigest())
+    return values
+
+
 class GuiPeerTransport:
     """Pin HTTPS routes while leaving identity, replay, and grants to peers."""
 
@@ -86,18 +94,64 @@ class GuiPeerTransport:
             existing = records.get(host_id, {})
             if "boundDevice" in existing and "boundDevice" not in record:
                 record = {**record, "boundDevice": existing["boundDevice"]}
-            records[host_id] = record
-            content = json.dumps(records).encode()
-            if len(content) > _LIMIT:
+            devices = _device_fingerprints(existing) | _device_fingerprints(record)
+            origins = set(existing.get("origins", []))
+            for value in (existing, record):
+                if value.get("trust"):
+                    origins.add(value["trust"]["origin"])
+            if len(devices) > 128 or len(origins) > 16:
                 raise BrokerError.limit_exceeded()
-            descriptor, temporary = tempfile.mkstemp(dir=self.path.parent)
-            try:
-                with os.fdopen(descriptor, "wb") as stream:
-                    stream.write(content)
-                os.replace(temporary, self.path)
-            finally:
-                if os.path.exists(temporary):
-                    os.unlink(temporary)
+            record = {**record, "boundDevices": sorted(devices), "origins": sorted(origins)}
+            records[host_id] = record
+            self._write_records(records)
+
+    def _write_records(self, records):
+        content = json.dumps(records).encode()
+        if len(content) > _LIMIT:
+            raise BrokerError.limit_exceeded()
+        descriptor, temporary = tempfile.mkstemp(dir=self.path.parent)
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(content)
+            os.replace(temporary, self.path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+
+    def paired_hosts(self):
+        records = self._records()
+        return {"hosts": [
+            {"hostId": peer.peer_host_id,
+             "hostname": records.get(peer.peer_host_id, {}).get("hostname") or peer.peer_host_id,
+             "origins": sorted(set(records.get(peer.peer_host_id, {}).get("origins", []))
+                               | ({peer.endpoint} if peer.endpoint.startswith("https://") else set()))[:16]}
+            for peer in self.service.state.relationships()
+        ]}
+
+    def revoke_bindings(self, host_id):
+        pairing = HostDevicePairing(self.home)
+        with self._lock:
+            for fingerprint in _device_fingerprints(self._records().get(host_id, {})):
+                pairing.revoke(fingerprint)
+
+    def forget(self, host_id):
+        with self._lock:
+            records = self._records()
+            records.pop(host_id, None)
+            self._write_records(records)
+
+    def unpair_device(self, certificate):
+        pairing = HostDevicePairing(self.home)
+        fingerprint = hashlib.sha256(certificate).hexdigest()
+        with self._lock:
+            if not pairing.allowed(certificate):
+                raise BrokerError.unauthorized()
+            hosts = [host_id for host_id, record in self._records().items()
+                     if fingerprint in _device_fingerprints(record)]
+            for host_id in hosts:
+                self.service.remove_local(host_id)
+            pairing.revoke(fingerprint)
+        return {"status": "removed", "propagated": True}
 
     def authorized(self, host_id):
         record = self._records().get(host_id)
@@ -185,16 +239,20 @@ class GuiPeerTransport:
         existing = self.service.state.relationship(certificate.host_id)
         if existing is not None and existing.status in {"suspended", "revoked"}:
             raise BrokerError.unauthorized("Restore this peer locally before pairing again")
+        if (
+            existing is not None and existing.status == "paired"
+            and existing.certificate.fingerprint != certificate.fingerprint
+        ):
+            raise BrokerError.conflict()
         endpoint = route["origin"] if route else f"device://{certificate.host_id}"
-        relationship = self.service.state.accept_pair(
-            peer_host_id=certificate.host_id,
-            certificate=certificate,
-            endpoint=endpoint,
-            require_pending=False,
-        )
         self._save(certificate.host_id, {
             **record, "trust": route, "hostname": offer["hostname"],
         })
+        relationship = self.service.state.accept_device_pair(
+            peer_host_id=certificate.host_id,
+            certificate=certificate,
+            endpoint=endpoint,
+        )
         if not self.service.state.refresh_endpoint(
             relationship, endpoint, hostname=offer["hostname"]
         ):
@@ -223,18 +281,20 @@ class GuiPeerTransport:
         if response.get("nonce") != nonce:
             raise BrokerError.unauthorized()
         # The invitation's pinned route, not a remote route suggestion, stays authoritative.
-        relationship = self._accept(response, {"trust": trust})
+        with self._lock:
+            relationship = self._accept(response, {"trust": trust})
         return relationship.public_dict()
 
     def accept_device(self, offer, device_certificate):
-        if not HostDevicePairing(self.home).allowed(device_certificate):
-            raise BrokerError.unauthorized()
         if not isinstance(offer, dict) or not isinstance(offer.get("nonce"), str):
             raise BrokerError.invalid_request()
         response = self._offer(offer["nonce"])
-        self._accept(offer, {
-            "boundDevice": base64.b64encode(device_certificate).decode(),
-        })
+        with self._lock:
+            if not HostDevicePairing(self.home).allowed(device_certificate):
+                raise BrokerError.unauthorized()
+            self._accept(offer, {
+                "boundDevice": base64.b64encode(device_certificate).decode(),
+            })
         return response
 
     def receive(self, frame):

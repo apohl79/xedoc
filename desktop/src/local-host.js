@@ -165,9 +165,9 @@ class LocalDevicePairing {
       headers,
       body: body === null ? undefined : JSON.stringify(body),
       redirect: "error",
-      signal: AbortSignal.timeout(apiPath === "device/agent-host" ? 60_000 : 15_000),
+      signal: AbortSignal.timeout(["device/agent-host", "hosts/unpair"].includes(apiPath) ? 60_000 : 15_000),
     });
-    const text = await readBounded(response, 16_384);
+    const text = await readBounded(response, apiPath === "hosts/paired" ? 65_536 : 16_384);
     let result;
     try {
       result = JSON.parse(text);

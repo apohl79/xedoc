@@ -54,6 +54,11 @@ Pairing also enrolls this computer's broker for remote sessions in the host's
 configured workspaces, over the same direct or bridge route. The local broker
 uses the device identity only during enrollment, then signs requests with its
 own identity. Revoking the device also blocks its broker access.
+Use Hosts → Manage pairings → Unpair to remove a host's direct and bridge
+credentials, agent trust, open windows, and saved browser data. Offline hosts
+remain listed there. If remote revocation cannot be confirmed, remove this
+computer on the other host too. Older pairings must reconnect once to cache
+the verified identity used to group routes safely.
 When creating an invitation, choose All or selected workspaces and projects.
 A selected workspace includes its current and future projects; selecting an
 individual project does not allow its workspace root or sibling projects.

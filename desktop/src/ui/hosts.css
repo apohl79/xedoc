@@ -28,6 +28,10 @@ dialog::backdrop { background: rgb(0 0 0 / 55%); }
 .dialog-body .scroll { flex: 1; overflow: auto; }
 .actions { display: flex; align-items: center; gap: 10px; }
 .actions .spacer { flex: 1; }
+.destructive { color: var(--failure, #ec7272); }
+.saved-pairing { display: flex; align-items: center; gap: 12px; }
+.saved-pairing .grow { min-width: 0; overflow-wrap: anywhere; }
+#unpair-status { overflow-wrap: anywhere; }
 
 html[data-platform="darwin"] body { line-height: 16px; }
 html[data-platform="darwin"] header { padding-top: 20px; gap: 8px; }

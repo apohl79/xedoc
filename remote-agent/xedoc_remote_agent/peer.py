@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass
 import ipaddress
 from pathlib import Path
@@ -881,7 +882,9 @@ class PeerService:
         return self._lifecycle(params, action="revoke")
 
     def remove(self, params: Mapping[str, Any]) -> dict[str, object]:
-        return self._lifecycle(params, action="remove")
+        transport = self._client.gui_transport
+        with transport._lock if transport is not None else nullcontext():
+            return self._lifecycle(params, action="remove")
 
     def rotate(self, params: Mapping[str, Any]) -> dict[str, object]:
         return self._lifecycle(params, action="rotate")
@@ -1287,8 +1290,7 @@ class PeerService:
             self._detach_peer(source_host_id)
             return {"status": relationship.status}
         if action == "remove":
-            self.state.remove(peer_host_id=source_host_id, actor_host_id=source_host_id)
-            self._detach_peer(source_host_id)
+            self.remove_local(source_host_id)
             return {"status": "removed"}
         raise BrokerError.invalid_request()
 
@@ -1492,6 +1494,9 @@ class PeerService:
         peer_host_id = _identifier(params["hostId"])
         relationship = self.state.relationship(peer_host_id)
         if relationship is None:
+            if action == "remove":
+                self.remove_local(peer_host_id)
+                return {"hostId": peer_host_id, "status": "removed", "propagated": False}
             raise BrokerError.not_found()
         if action == "remove":
             self.state.remove(peer_host_id=peer_host_id, actor_host_id=self.host_id)
@@ -1499,6 +1504,8 @@ class PeerService:
             # be paired again; the next announcement or scan repopulates it.
             self._candidates.pop(peer_host_id, None)
             self._presence.forget(peer_host_id)
+            if self._client.gui_transport is not None:
+                self._client.gui_transport.revoke_bindings(peer_host_id)
         else:
             status = "revoked" if action == "revoke" else "suspended"
             self.state.set_status(
@@ -1518,11 +1525,26 @@ class PeerService:
             propagated = True
         except BrokerError:
             pass
+        finally:
+            if action == "remove" and self._client.gui_transport is not None:
+                self._client.gui_transport.forget(peer_host_id)
         return {
             "hostId": peer_host_id,
             "status": "removed" if action == "remove" else status,
             "propagated": propagated,
         }
+
+    def remove_local(self, peer_host_id: str) -> None:
+        transport = self._client.gui_transport
+        with transport._lock if transport is not None else nullcontext():
+            if self.state.relationship(peer_host_id) is not None:
+                self.state.remove(peer_host_id=peer_host_id, actor_host_id=self.host_id)
+            self._detach_peer(peer_host_id)
+            self._candidates.pop(peer_host_id, None)
+            self._presence.forget(peer_host_id)
+            if transport is not None:
+                transport.revoke_bindings(peer_host_id)
+                transport.forget(peer_host_id)
 
     def _detach_peer(self, peer_host_id: str) -> None:
         sessions = self._session_operations

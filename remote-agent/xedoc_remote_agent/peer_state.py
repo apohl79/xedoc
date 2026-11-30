@@ -719,6 +719,25 @@ class PeerState:
                 require_pending=require_pending,
             )
 
+    def accept_device_pair(
+        self, *, peer_host_id: str, certificate: CertificateMaterial, endpoint: str
+    ) -> Relationship:
+        """Accept explicit device pairing, including owner-approved re-pairing."""
+        _validate_relationship_input(peer_host_id, certificate, endpoint)
+        with self._lock, self._transaction() as connection:
+            if _select_relationship(connection, peer_host_id) is None:
+                _record_credential_binding(
+                    connection, peer_host_id=peer_host_id, certificate=certificate
+                )
+                connection.execute(
+                    "DELETE FROM credential_tombstones WHERE fingerprint=? AND peer_host_id=?",
+                    (certificate.fingerprint, peer_host_id),
+                )
+            return self._accept_pair(
+                connection, peer_host_id=peer_host_id, certificate=certificate,
+                endpoint=endpoint, require_pending=False,
+            )
+
     def complete_pair(
         self,
         *,

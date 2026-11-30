@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
-const { app, safeStorage } = require("electron");
+const { app, safeStorage, session } = require("electron");
 const {
   BridgeProxy, connectPinned, identityFailure, timeoutError, bareHostname, verifyPairedHost,
 } = require("./bridge-proxy");
@@ -17,6 +17,8 @@ const { localAccess, LocalDevicePairing } = require("./local-host");
 const HOST_LIMIT = 128;
 const proxies = new Map();
 const identities = new Map();
+let removing = false;
+let pairingInProgress = false;
 
 function base64(value) {
   if (typeof value !== "string" || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) return null;
@@ -127,6 +129,8 @@ function decodeRecord(entry, origin) {
     protection: entry.protection,
     storeID: entry.storeID,
     route: entry.route ?? null,
+    pairingCA: entry.pairingCA ?? null,
+    hostId: entry.hostId ?? null,
   } : null;
   if (!record || record.origin !== origin || !record.serverCA || !record.serverCertificate || !record.certificate
       || !record.privateKey || !["safeStorage", "none"].includes(record.protection)
@@ -172,7 +176,8 @@ async function identity(record) {
     const key = crypto.createPrivateKey({ key: der, format: "der", type: "pkcs8" });
     const certificate = new crypto.X509Certificate(record.certificate);
     if (!certificate.checkPrivateKey(key)) throw new Error("Device identity does not match the pairing.");
-    const value = { cert: certificate.toString(), key: key.export({ type: "pkcs8", format: "pem" }) };
+    if (!readStore().some((entry) => entry.storeID === record.storeID)) throw identityFailure();
+    const value = { pairingOrigin: record.origin, cert: certificate.toString(), key: key.export({ type: "pkcs8", format: "pem" }) };
     identities.set(record.storeID, value);
     return value;
   } catch (error) {
@@ -242,6 +247,7 @@ async function availableHost(host) {
     if (typeof hostname !== "string" || !hostname || Array.from(hostname).length > 255
         || /[\p{Cc}\p{Cf}]/u.test(hostname)) return null;
     const pairingId = /^[0-9a-f]{64}$/.test(info.pairingId) ? info.pairingId : null;
+    rememberAuthority(record, info.pairingCA);
     return { hostname, url: host.url, route: record.route ?? "direct", pairingId };
   } catch (error) {
     if (error.identityFailure) throw error;
@@ -249,7 +255,7 @@ async function availableHost(host) {
   }
 }
 
-async function pair(invitation, name) {
+async function performPair(invitation, name) {
   const url = new URL(invitation.origin);
   const full = () => {
     const hosts = pairedHosts();
@@ -265,7 +271,7 @@ async function pair(invitation, name) {
   const enrollAgents = async (record) => {
     const client = await identity(record);
     const privateKey = crypto.createPrivateKey(client.key).export({ type: "pkcs8", format: "der" });
-    await localPairing.send(local.url, "device/agent-host", {
+    const relationship = await localPairing.send(local.url, "device/agent-host", {
       route: invitation.route ?? "direct",
       trust: {
         origin: invitation.origin,
@@ -275,6 +281,8 @@ async function pair(invitation, name) {
       certificate: record.certificate.toString("base64"),
       privateKey: privateKey.toString("base64"),
     });
+    writeStore(readStore().map((entry) => entry.storeID === record.storeID
+      ? { ...entry, hostId: relationship.hostId } : entry));
   };
   const previous = stored(url.href);
   if (previous && previous.serverCertificate.equals(invitation.serverCertificate)) {
@@ -282,6 +290,7 @@ async function pair(invitation, name) {
       target: "api/host-info", limit: 4096, idle: 3_000, total: 4_000,
     }).catch(() => null);
     if (response?.status === 200) {
+      if (response.body) rememberAuthority(previous, JSON.parse(response.body.toString("utf8")).pairingCA);
       await enrollAgents(previous);
       return url.href;
     }
@@ -310,11 +319,13 @@ async function pair(invitation, name) {
   }
   if (!response.body) throw new Error("Pairing response is too large.");
   let certificate = null;
+  let pairingCA = null;
   try {
     const json = JSON.parse(response.body.toString("utf8"));
     const data = response.status === 200 && isStringMap(json) ? base64(json.certificate) : null;
     if (data && isCertificate(data) && rawPublicKey(new crypto.X509Certificate(data).publicKey).equals(publicData)) {
       certificate = data;
+      pairingCA = json.pairingCA ?? null;
     }
   } catch {
     certificate = null;
@@ -333,11 +344,23 @@ async function pair(invitation, name) {
     protection,
     storeID: crypto.randomUUID(),
     route: invitation.route,
+    pairingCA,
   };
   if (full()) throw new Error("Paired host limit reached.");
   writeStore([...readStore().filter((item) => item?.origin !== entry.origin), entry]);
+  rememberAuthority(stored(url.href), pairingCA);
   await enrollAgents(stored(url.href));
   return url.href;
+}
+
+async function pair(invitation, name) {
+  if (removing || pairingInProgress) throw new Error("Wait for the current pairing change to finish.");
+  pairingInProgress = true;
+  try {
+    return await performPair(invitation, name);
+  } finally {
+    pairingInProgress = false;
+  }
 }
 
 function partitionFor(url) {
@@ -352,10 +375,15 @@ function partitionFor(url) {
 async function startProxy(entry, hostSession, hostname, record) {
   const trust = { ...record, ...(await identity(record)) };
   entry.proxy = await new BridgeProxy(record.origin, () => connectPinned(trust, 15_000)).listen();
+  if (entry.cancelled) {
+    entry.proxy.close();
+    throw identityFailure();
+  }
   await hostSession.setProxy({ mode: "pac_script", pacScript: entry.proxy.pacURL() });
   // setProxy resolves before the network service applies the PAC; without this, the first lookups
   // on a new persistent partition resolve DIRECT.
   await hostSession.forceReloadProxyConfig();
+  if (entry.cancelled) throw identityFailure();
   verifyPairedHost(hostSession, hostname, entry.proxy);
   return entry.proxy;
 }
@@ -378,7 +406,7 @@ async function configureSession(hostSession, url, { onIdentityFailure } = {}) {
   if (entry?.storeID !== record.storeID) {
     entry?.proxy?.close();
     verifyPairedHost(hostSession, hostname, null);
-    entry = { storeID: record.storeID, proxy: null };
+    entry = { storeID: record.storeID, origin: record.origin, proxy: null };
     entry.ready = startProxy(entry, hostSession, hostname, record);
     proxies.set(hostSession, entry);
     const started = entry;
@@ -405,7 +433,124 @@ function deviceName() {
   return Array.from(name || "Xedoc desktop").slice(0, 64).join("");
 }
 
+function signedBy(record, authority) {
+  try {
+    const certificate = new crypto.X509Certificate(record.certificate);
+    const ca = new crypto.X509Certificate(base64(authority));
+    return ca.ca && certificate.issuer === ca.subject && certificate.verify(ca.publicKey);
+  } catch {
+    return false;
+  }
+}
+
+function rememberAuthority(record, authority) {
+  if (!signedBy(record, authority)) return;
+  const entries = readStore();
+  if (!entries.some((entry) => entry.storeID === record.storeID && entry.pairingCA !== authority)) return;
+  writeStore(entries.map((entry) => entry.storeID === record.storeID ? { ...entry, pairingCA: authority } : entry));
+}
+
+function savedPairings() {
+  const groups = [];
+  const records = readStore().slice(0, HOST_LIMIT).map((entry) => decodeRecord(entry, entry.origin));
+  for (const record of records) {
+    const authority = records.find((item) => signedBy(record, item.pairingCA))?.pairingCA ?? null;
+    let group = groups.find((item) => authority && item.pairingCA === authority);
+    if (!group) {
+      group = { origin: record.origin, hostname: bareHostname(new URL(record.origin).hostname),
+        pairingCA: authority, origins: [] };
+      groups.push(group);
+    }
+    group.origins.push(record.origin);
+  }
+  return groups.map(({ pairingCA: _authority, ...group }) => group);
+}
+
+async function unpair(origin, closeHosts) {
+  if (removing || pairingInProgress) throw new Error("Wait for the current pairing change to finish.");
+  removing = true;
+  try {
+    let selected = stored(origin);
+    if (!selected) throw new Error("This host is no longer paired.");
+    if (!signedBy(selected, selected.pairingCA)) {
+      await availableHost({ url: origin }).catch(() => null);
+      selected = stored(origin);
+    }
+    if (!selected || !signedBy(selected, selected.pairingCA)) {
+      throw new Error("Reconnect this host once to verify all paired routes before unpairing.");
+    }
+    const records = readStore().map((entry) => decodeRecord(entry, entry.origin))
+      .filter((record) => signedBy(record, selected.pairingCA));
+    const origins = records.map((record) => record.origin);
+    const local = localAccess();
+    const client = new LocalDevicePairing();
+    if (!local || !await client.request(local.url, "device/pairing", null)) {
+      throw new Error("Start this computer’s Xedoc host to remove its agent pairing too.");
+    }
+    const inventory = await client.send(local.url, "hosts/paired", null);
+    const hostIds = new Set(records.map((record) => record.hostId).filter(Boolean));
+    for (const host of inventory.hosts ?? []) {
+      if (host.origins?.some((value) => origins.includes(value))) hostIds.add(host.hostId);
+    }
+    // Local agent trust is removed first, so a failed remote request cannot preserve local access.
+    for (const hostId of hostIds) {
+      await client.send(local.url, "hosts/unpair", { hostId });
+    }
+    let confirmed = 0;
+    for (const record of records) {
+      for (const route of records) {
+        try {
+          const response = await request({ ...route, ...(await identity(record)) }, {
+            method: "POST", target: "api/device/unpair",
+            headers: { Origin: route.origin, "Content-Type": "application/json" },
+            body: "{}", limit: 4096, idle: 3000, total: 4000,
+          });
+          const result = response.body ? JSON.parse(response.body) : null;
+          if ((response.status === 403 && result?.error === "Paired device certificate required")
+              || (response.status === 200 && result?.status === "removed" && result.propagated === true)) {
+            confirmed += 1;
+            break;
+          }
+        } catch {
+          // Try the other pinned route with this credential before declaring remote revocation unconfirmed.
+        }
+      }
+    }
+    const ids = new Set(records.map((record) => record.storeID));
+    writeStore(readStore().filter((entry) => !ids.has(entry.storeID)));
+    closeHosts(origins);
+    const sessions = new Set([...ids].map((id) => session.fromPartition(`persist:paired-${id}`)));
+    const pending = [];
+    for (const [hostSession, entry] of proxies) {
+      if (!ids.has(entry.storeID) && !origins.includes(entry.origin)) continue;
+      entry.cancelled = true;
+      entry.proxy?.close();
+      proxies.delete(hostSession);
+      sessions.add(hostSession);
+      pending.push((async () => {
+        await entry.ready.catch(() => {});
+        entry.proxy?.close();
+      })());
+    }
+    for (const [id, value] of identities) {
+      if (ids.has(id) || origins.includes(value.pairingOrigin)) identities.delete(id);
+    }
+    await Promise.allSettled(pending);
+    const cleaned = await Promise.allSettled([...sessions].map(async (hostSession) => {
+      for (const url of origins) verifyPairedHost(hostSession, bareHostname(new URL(url).hostname), null);
+      await hostSession.closeAllConnections();
+      await hostSession.clearStorageData();
+      await hostSession.clearCache();
+    }));
+    return { origins, warning: confirmed === records.length
+      ? (cleaned.some((result) => result.status === "rejected") ? "Unpaired. Some cached browser data could not be cleared." : null)
+      : "Unpaired locally. Remote revocation could not be confirmed; remove this computer on the other host before trusting it again." };
+  } finally {
+    removing = false;
+  }
+}
+
 module.exports = {
   parseInvitation, pairedHosts, stored, availableHost, pair, partitionFor, configureSession, answerProxyLogin,
-  deviceName,
+  deviceName, savedPairings, unpair,
 };

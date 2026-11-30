@@ -126,6 +126,25 @@ final class PushSubscription: ObservableObject {
         }
     }
 
+    func forget(origins: Set<String>) async throws {
+        guard !switching else { throw failure("A host change is already in progress.") }
+        if let storageError { throw storageError }
+        switching = true
+        defer { switching = false }
+        await refreshTask?.value
+        revocationTask?.cancel()
+        await revocationTask?.value
+        var updated = record
+        updated.pendingRevocations.removeAll { origins.contains($0.origin) }
+        if let origin = updated.origin, origins.contains(origin) {
+            updated.origin = nil
+            updated.subscriptionId = nil
+            webView = nil
+            usesRemotePush = false
+        }
+        try persist(updated)
+    }
+
     func receivedToken(_ data: Data) {
         token = data.map { String(format: "%02x", $0) }.joined()
         appleRegistrationFailed = false

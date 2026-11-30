@@ -57,6 +57,79 @@ $("refresh").addEventListener("click", async () => {
   render();
 });
 
+let unpairing = false;
+let selectedPairing = null;
+
+async function renderPairings() {
+  const result = await api.invoke("pairings");
+  const list = $("saved-pairings");
+  list.replaceChildren();
+  if (result.error || !result.hosts.length) {
+    list.textContent = result.error ?? "No saved pairings.";
+    return;
+  }
+  for (const host of result.hosts) {
+    const row = document.createElement("div");
+    row.className = "saved-pairing";
+    const label = document.createElement("div");
+    label.className = "grow";
+    const name = document.createElement("h2");
+    name.textContent = displayHostName(host.hostname);
+    const routes = document.createElement("p");
+    routes.className = "secondary caption";
+    routes.textContent = host.origins.join("\n");
+    label.append(name, routes);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "destructive";
+    button.textContent = "Unpair…";
+    button.addEventListener("click", () => {
+      selectedPairing = host;
+      $("saved-pairings").hidden = true;
+      $("unpair-title").textContent = `Unpair ${displayHostName(host.hostname)}?`;
+      $("unpair-confirmation").hidden = false;
+      $("unpair-status").hidden = true;
+      $("unpair-cancel").focus();
+    });
+    row.append(label, button);
+    list.append(row);
+  }
+}
+
+$("manage-hosts").addEventListener("click", async () => {
+  $("saved-pairings").hidden = false;
+  $("unpair-confirmation").hidden = true;
+  $("unpair-status").hidden = true;
+  await renderPairings();
+  $("manage-pairings").showModal();
+});
+$("manage-close").addEventListener("click", () => $("manage-pairings").close());
+$("manage-pairings").addEventListener("cancel", (event) => {
+  if (unpairing) event.preventDefault();
+});
+$("unpair-cancel").addEventListener("click", () => {
+  selectedPairing = null;
+  $("unpair-confirmation").hidden = true;
+  $("saved-pairings").hidden = false;
+});
+$("unpair-confirm").addEventListener("click", async () => {
+  if (!selectedPairing || unpairing) return;
+  unpairing = true;
+  for (const id of ["unpair-confirm", "unpair-cancel", "manage-close"]) $(id).disabled = true;
+  $("unpair-status").textContent = "Unpairing…";
+  $("unpair-status").hidden = false;
+  const result = await api.invoke("unpair", selectedPairing.origin);
+  unpairing = false;
+  for (const id of ["unpair-confirm", "unpair-cancel", "manage-close"]) $(id).disabled = false;
+  $("unpair-status").textContent = result.error ?? result.warning ?? "Host unpaired.";
+  if (!result.error) {
+    selectedPairing = null;
+    $("unpair-confirmation").hidden = true;
+    $("saved-pairings").hidden = false;
+    await renderPairings();
+  }
+});
+
 $("address").addEventListener("input", () => {
   $("connect-button").disabled = !$("address").value.trim();
   $("invalid-address").hidden = true;

@@ -473,6 +473,22 @@ class LocalIpcServer:
             _exact_fields(params, set())
             self._peer().reload_discovery()
             result = {"applied": True}
+        elif method in {"host/paired", "device/peer/unpair"}:
+            _require_absent_lease(extension_lease)
+            if self._gui_peers is None:
+                raise BrokerError.unavailable()
+            if method == "host/paired":
+                _exact_fields(params, set())
+                result = self._gui_peers.paired_hosts()
+            else:
+                _exact_fields(params, {"certificate"}, {"certificate"})
+                import base64
+
+                try:
+                    certificate = base64.b64decode(params["certificate"], validate=True)
+                except (TypeError, ValueError) as error:
+                    raise BrokerError.invalid_request() from error
+                result = self._gui_peers.unpair_device(certificate)
         elif method == "host/list":
             _require_absent_lease(extension_lease)
             result = self._peer().hosts_list(params)
