@@ -225,18 +225,26 @@ async function request(trust, { method = "GET", target, headers = {}, body, limi
 }
 
 async function availableHost(host) {
+  let record;
   try {
-    const record = stored(host.url);
-    if (!record) return null;
+    record = stored(host.url);
+    if (!record) throw identityFailure();
+  } catch (error) {
+    throw identityFailure(error);
+  }
+  try {
     const response = await request({ ...record, ...(await identity(record)) }, {
-      target: "api/host-info", limit: 4096, idle: 3_000, total: 4_000,
+      target: "api/host-info", limit: 4096, idle: 10_000, total: 15_000,
     });
+    if ([401, 403].includes(response.status)) throw identityFailure();
     const info = response.status === 200 && response.body ? JSON.parse(response.body.toString("utf8")) : null;
     const hostname = isStringMap(info) ? info.hostname : null;
     if (typeof hostname !== "string" || !hostname || Array.from(hostname).length > 255
         || /[\p{Cc}\p{Cf}]/u.test(hostname)) return null;
-    return { hostname, url: host.url, route: record.route ?? "direct" };
-  } catch {
+    const pairingId = /^[0-9a-f]{64}$/.test(info.pairingId) ? info.pairingId : null;
+    return { hostname, url: host.url, route: record.route ?? "direct", pairingId };
+  } catch (error) {
+    if (error.identityFailure) throw error;
     return null;
   }
 }

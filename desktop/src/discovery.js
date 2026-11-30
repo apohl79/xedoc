@@ -1,24 +1,20 @@
 "use strict";
 
-// Port of HostDiscovery.swift: nearby hosts over mDNS (_xedoc-gui._tcp) plus reachable paired hosts.
 const { EventEmitter } = require("node:events");
-const { Bonjour } = require("bonjour-service");
-const { MacOSDiscovery } = require("./macos-discovery");
 const pairing = require("./pairing");
-const { validatedHostURL } = require("./urls");
+
+const FRESHNESS_GRACE = 90_000;
 
 class HostDiscovery extends EventEmitter {
   constructor() {
     super();
     this.hosts = [];
     this.scanning = false;
-    this.status = "Searching local network…";
+    this.status = "Checking paired hosts…";
     this.generation = 0;
-    this.nearbyHosts = [];
-    this.pairedHosts = [];
-    this.timers = [];
-    this.scanTimer = null;
-    this.discoveryUnavailable = false;
+    this.routes = new Map();
+    this.timer = null;
+    this.freshnessTimer = null;
   }
 
   snapshot() {
@@ -31,121 +27,66 @@ class HostDiscovery extends EventEmitter {
 
   stop() {
     this.generation += 1;
-    this.timers.forEach(clearTimeout);
-    this.timers = [];
-    clearTimeout(this.scanTimer);
-    this.scanTimer = null;
-    this.browser?.stop();
-    this.browser = null;
-    this.bonjour?.destroy();
-    this.bonjour = null;
+    clearTimeout(this.timer);
+    clearInterval(this.freshnessTimer);
     this.scanning = false;
   }
 
   scan() {
     this.stop();
-    const current = this.generation;
-    this.hosts = [];
-    this.nearbyHosts = [];
-    this.pairedHosts = [];
     this.scanning = true;
-    this.discoveryUnavailable = false;
-    this.status = "Searching nearby and paired hosts…";
-    this.publish();
-    this.probePaired(current);
-    const ready = () => {
-      if (this.generation !== current || !this.browser) return;
-      clearTimeout(this.scanTimer);
-      this.scanning = true;
-      this.discoveryUnavailable = false;
-      this.status = "Searching nearby and paired hosts…";
-      this.publish();
-      this.scanTimer = setTimeout(() => {
-        if (this.generation !== current || !this.browser) return;
-        this.scanning = false;
-        this.status = this.hosts.length
-          ? "Hosts available"
-          : "No hosts found. Check that your firewall allows mDNS (UDP 5353) or enter a host URL.";
-        this.publish();
-      }, 5_000);
-    };
-    try {
-      if (process.platform === "darwin") {
-        this.browser = new MacOSDiscovery();
-        this.browser.on("error", (error) => this.unavailable(current, error));
-        this.browser.on("ready", ready);
-        this.browser.on("waiting", (error) => {
-          if (this.generation !== current) return;
-          clearTimeout(this.scanTimer);
-          this.scanning = false;
-          this.discoveryUnavailable = true;
-          this.status = `Discovery unavailable: ${error.message}. Check Local Network access in Settings.`;
-          this.publish();
-        });
-      } else {
-        this.bonjour = new Bonjour({}, (error) => this.unavailable(current, error));
-        this.browser = this.bonjour.find({ type: "xedoc-gui", protocol: "tcp" });
-      }
-      const changed = () => this.updateNearby(current);
-      for (const event of ["up", "down", "txt-update", "srv-update", "change"]) this.browser.on(event, changed);
-    } catch (error) {
-      this.unavailable(current, error);
-      return;
-    }
-    ready();
-  }
-
-  unavailable(current, error) {
-    if (this.generation !== current) return;
-    clearTimeout(this.scanTimer);
-    this.scanning = false;
-    this.discoveryUnavailable = true;
-    const guidance = process.platform === "darwin"
-      ? "Check Local Network access in Settings." : "Check your firewall and network settings.";
-    this.status = `Discovery unavailable: ${error?.message ?? error}. ${guidance}`;
-    this.browser?.stop();
-    this.browser = null;
-    this.publish();
-  }
-
-  updateNearby(current) {
-    if (this.generation !== current || !this.browser) return;
-    const discovered = [];
-    for (const service of this.browser.services) {
-      const txt = service.txt ?? {};
-      const url = txt.version === "1" ? validatedHostURL(txt.origin) : null;
-      const hostname = txt.hostname;
-      if (!url || typeof hostname !== "string" || !hostname || hostname.length > 255 || discovered.length >= 64
-          || discovered.some((host) => host.url === url.href)) continue;
-      discovered.push({ hostname, url: url.href, route: "direct" });
-    }
-    this.nearbyHosts = discovered;
     this.updateHosts();
+    const current = this.generation;
+    this.freshnessTimer = setInterval(() => this.updateHosts(), 15_000);
+    this.probePaired(current);
   }
 
   async probePaired(current) {
-    while (this.generation === current) {
-      const pending = pairing.pairedHosts();
-      const worker = async () => {
-        for (let host = pending.shift(); host; host = pending.shift()) {
-          const available = await pairing.availableHost(host);
-          if (this.generation !== current) return;
-          this.pairedHosts = this.pairedHosts.filter((item) => item.url !== host.url);
-          if (available) this.pairedHosts.push(available);
-          this.updateHosts();
+    const pending = pairing.pairedHosts();
+    const worker = async () => {
+      for (let host = pending.shift(); host; host = pending.shift()) {
+        let available = null;
+        let rejected = false;
+        try {
+          available = await pairing.availableHost(host);
+        } catch {
+          rejected = true;
         }
-      };
-      await Promise.all(Array.from({ length: 4 }, worker));
-      if (this.generation !== current) return;
-      await new Promise((resolve) => this.timers.push(setTimeout(resolve, 15_000)));
-    }
+        if (this.generation !== current) return;
+        if (available) {
+          this.routes.set(host.url, { host: available, lastSuccess: Date.now(), available: true });
+        } else if (rejected) {
+          this.routes.delete(host.url);
+        } else {
+          const previous = this.routes.get(host.url);
+          if (previous) previous.available = false;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: 4 }, worker));
+    if (this.generation !== current) return;
+    this.scanning = false;
+    this.updateHosts();
+    this.timer = setTimeout(() => this.probePaired(current), 15_000);
   }
 
   updateHosts() {
-    const paired = this.pairedHosts.filter((host) => !this.nearbyHosts.some((nearby) => nearby.url === host.url));
-    this.hosts = [...this.nearbyHosts, ...paired]
+    const paired = new Set(pairing.pairedHosts().map((host) => host.url));
+    const now = Date.now();
+    const selected = new Map();
+    for (const [url, entry] of this.routes) {
+      if (!paired.has(url) || now - entry.lastSuccess >= FRESHNESS_GRACE) {
+        this.routes.delete(url);
+        continue;
+      }
+      const key = entry.host.pairingId ?? url;
+      const rank = (entry.available ? 2 : 0) + (entry.host.route === "direct" ? 1 : 0);
+      if (!selected.has(key) || rank > selected.get(key).rank) selected.set(key, { ...entry, rank });
+    }
+    this.hosts = [...selected.values()].map((entry) => entry.host)
       .sort((left, right) => left.hostname.localeCompare(right.hostname, undefined, { numeric: true }));
-    if (!this.scanning && !this.discoveryUnavailable) this.status = this.hosts.length ? "Hosts available" : "No hosts found";
+    this.status = this.scanning ? "Checking paired hosts…"
+      : this.hosts.length ? "Paired hosts available" : "No paired hosts available. Pair a host to connect.";
     this.publish();
   }
 }

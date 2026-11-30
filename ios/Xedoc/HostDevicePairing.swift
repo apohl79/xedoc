@@ -13,6 +13,12 @@ struct PairedHost: Codable {
     let route: HostRoute?
 }
 
+enum HostAvailability {
+    case available(DiscoveredHost)
+    case unreachable
+    case rejected
+}
+
 struct HostInvitation: Decodable {
     let version: Int
     let origin: String
@@ -67,11 +73,11 @@ final class HostDevicePairing: NSObject, URLSessionTaskDelegate {
         }
     }
 
-    static func availableHost(_ host: DiscoveredHost) async -> DiscoveredHost? {
-        guard let record = try? stored(for: host.url) else { return nil }
+    static func availableHost(_ host: DiscoveredHost) async -> HostAvailability {
+        guard let record = try? stored(for: host.url), (try? identity(for: record)) != nil else { return .rejected }
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 3
-        configuration.timeoutIntervalForResource = 4
+        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForResource = 15
         let session = URLSession(configuration: configuration, delegate: HostDevicePairing(trust: record),
                                  delegateQueue: nil)
         defer { session.invalidateAndCancel() }
@@ -79,19 +85,33 @@ final class HostDevicePairing: NSObject, URLSessionTaskDelegate {
         request.httpShouldHandleCookies = false
         do {
             let (bytes, response) = try await session.bytes(for: request)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            let status = (response as? HTTPURLResponse)?.statusCode
+            if status == 401 || status == 403 { return .rejected }
+            guard status == 200 else { return .unreachable }
             var data = Data()
             for try await byte in bytes {
-                guard data.count < 4096 else { return nil }
+                guard data.count < 4096 else { return .unreachable }
                 data.append(byte)
             }
             guard let info = try JSONSerialization.jsonObject(with: data) as? [String: String],
                   let hostname = info["hostname"], !hostname.isEmpty, hostname.count <= 255,
                   !hostname.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
-            else { return nil }
-            return DiscoveredHost(hostname: hostname, url: host.url, route: record.route ?? .direct)
+            else { return .unreachable }
+            let pairingId = info["pairingId"].flatMap {
+                $0.count == 64 && $0.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } ? $0 : nil
+            }
+            return .available(DiscoveredHost(hostname: hostname, url: host.url,
+                                             route: record.route ?? .direct, pairingId: pairingId))
         } catch {
-            return nil
+            switch (error as? URLError)?.code {
+            case .cancelled, .userCancelledAuthentication, .userAuthenticationRequired,
+                 .serverCertificateHasBadDate, .serverCertificateUntrusted, .serverCertificateHasUnknownRoot,
+                 .serverCertificateNotYetValid, .clientCertificateRejected, .clientCertificateRequired,
+                 .secureConnectionFailed:
+                return .rejected
+            default:
+                return .unreachable
+            }
         }
     }
 

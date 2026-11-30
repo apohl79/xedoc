@@ -4,6 +4,7 @@ import argparse
 import base64
 from dataclasses import replace
 import getpass
+import hashlib
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
@@ -578,7 +579,12 @@ class HostHandler(BaseHTTPRequestHandler):
                 )
                 return
             if self.command == "GET" and path == "/api/host-info":
-                self.reply(200, {"hostname": self.server.hostname})
+                self.reply(200, {
+                    "hostname": self.server.hostname,
+                    "pairingId": hashlib.sha256(ssl.PEM_cert_to_DER_cert(
+                        HostDevicePairing(self.server.workspaces.home).ca_path.read_text()
+                    )).hexdigest() if self.server.secure else "",
+                })
                 return
             if self.command == "POST" and path == "/api/login":
                 token = self.server.auth.login(

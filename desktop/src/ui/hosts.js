@@ -12,7 +12,7 @@ const icons = {
   done: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>',
 };
 let localHost = null;
-let discovery = { hosts: [], scanning: true, status: "Searching local network…" };
+let discovery = { hosts: [], scanning: true, status: "Checking paired hosts…" };
 
 function hostRow(host) {
   const row = $("host-row").content.firstElementChild.cloneNode(true);
@@ -33,9 +33,9 @@ function statusRow() {
   } else {
     icon.innerHTML = discovery.hosts.length ? icons.done : icons.empty;
   }
-  row.querySelector(".title").textContent = discovery.scanning ? "Searching for hosts"
-    : discovery.hosts.length ? "Discovery complete" : "No hosts found";
-  row.querySelector(".detail").textContent = discovery.scanning ? "Xedoc is scanning your local network." : discovery.status;
+  row.querySelector(".title").textContent = discovery.scanning ? "Checking paired hosts"
+    : discovery.hosts.length ? "Hosts checked" : "No paired hosts available";
+  row.querySelector(".detail").textContent = discovery.status;
   return row;
 }
 

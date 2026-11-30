@@ -53,7 +53,7 @@ private struct HostSelector: View {
             Section {
                 Button("Pair a host", systemImage: "key") { pairing = true }
             }
-            Section("Available hosts") {
+            Section("Paired hosts") {
                 ForEach(discovery.hosts) { host in
                     Button {
                         select(host)

@@ -43,7 +43,7 @@ struct HostSelector: View {
                             .foregroundStyle(HostSelectorPalette.secondary)
                         hostRow(localHost)
                     }
-                    Text("AVAILABLE HOSTS")
+                    Text("PAIRED HOSTS")
                         .font(.system(size: 11, weight: .semibold))
                         .tracking(0.8)
                         .foregroundStyle(HostSelectorPalette.secondary)
@@ -141,10 +141,10 @@ struct HostSelector: View {
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(discovery.scanning ? "Searching for hosts" : (discovery.hosts.isEmpty ? "No hosts found" : "Discovery complete"))
+                Text(discovery.scanning ? "Checking paired hosts" : (discovery.hosts.isEmpty ? "No paired hosts available" : "Hosts checked"))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(HostSelectorPalette.primary)
-                Text(discovery.scanning ? "Xedoc is scanning your local network." : discovery.status)
+                Text(discovery.status)
                     .font(.system(size: 12))
                     .foregroundStyle(HostSelectorPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
