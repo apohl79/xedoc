@@ -60,6 +60,11 @@ individual project does not allow its workspace root or sibling projects.
 The host enforces the same scope for the GUI and agent tools. Existing pairings
 retain All access. This controls session access, not an agent's filesystem
 sandbox; the host's sandbox and approval settings still apply.
+On the local host, Settings → Local network discovery (Bonjour) controls
+automatic LAN advertising and discovery. Turning it off takes effect immediately
+and persists for this computer; saved direct and bridge pairings still work.
+The host-wide policy is stored in `~/.xedoc/remote-agent/discovery.json`
+as `{"enabled":false}` when disabled. Missing policy files preserve discovery.
 
 Allow notifications when asked by the desktop environment. Alerts behave as in
 the macOS app: only host/project names, only for the signed-in user, and a

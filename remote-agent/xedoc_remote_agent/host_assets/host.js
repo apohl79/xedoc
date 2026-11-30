@@ -25,6 +25,8 @@
   let projectViewRequest = 0;
   let accountGeneration = 0;
   let hostDiscoveryGeneration = 0;
+  let settingsRequest = 0;
+  let discoverySetting = null;
   const sessionFrames = new Map();
   const openedSessions = new Map();
   function hideSessionFrame(frame) {
@@ -1614,11 +1616,43 @@
   });
 
   byId("settings-button").addEventListener("click", () => {
+    const request = ++settingsRequest;
+    discoverySetting = null;
     byId("sans-font").value = window.xedocSansFont();
     byId("mono-font").value = window.xedocMonoFont();
+    byId("discovery-settings").hidden = !state?.canConfigureDiscovery;
+    byId("discovery-enabled").disabled = true;
+    byId("discovery-status").textContent = "Loading discovery setting…";
     byId("settings-dialog").showModal();
+    if (state?.canConfigureDiscovery) run(async () => {
+      try {
+        const result = await api("settings/discovery");
+        if (request !== settingsRequest) return;
+        if (typeof result.enabled !== "boolean") throw new Error("Unexpected discovery setting from the host.");
+        discoverySetting = result.enabled;
+        byId("discovery-enabled").checked = result.enabled;
+        byId("discovery-enabled").disabled = false;
+        byId("discovery-status").textContent = "";
+      } catch (error) {
+        if (request === settingsRequest) byId("discovery-status").textContent = error.message;
+      }
+    });
   });
+  byId("settings-dialog").addEventListener("close", () => { settingsRequest++; });
   form("settings-form", async (data) => {
+    const enabled = data.has("discoveryEnabled");
+    if (discoverySetting !== null && enabled !== discoverySetting) {
+      try {
+        const result = await api("settings/discovery", { enabled });
+        if (result.enabled !== enabled || result.applied !== true) {
+          throw new Error("The discovery setting could not be applied. Try again.");
+        }
+        discoverySetting = enabled;
+      } catch (error) {
+        byId("discovery-status").textContent = error.message;
+        throw error;
+      }
+    }
     // Same-origin session frames pick this up through their storage event.
     localStorage.setItem("xedoc-mono-font", data.get("monoFont").trim());
     localStorage.setItem("xedoc-sans-font", data.get("sansFont"));

@@ -308,6 +308,7 @@ class RemoteAgentDaemon:
                     work_admission=self._work_admission,
                 )
                 peer_service = PeerService(
+                    home=self.paths.xedoc_home,
                     identity=identity,
                     state=state,
                     config=controller.config,

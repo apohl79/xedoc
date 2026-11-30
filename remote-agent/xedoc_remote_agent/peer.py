@@ -5,6 +5,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import ipaddress
+from pathlib import Path
 import secrets
 import socket
 import ssl
@@ -13,6 +14,7 @@ import time
 from typing import Any, Mapping
 
 from .errors import BrokerError
+from .discovery_settings import discovery_enabled
 from .message_contract import (
     DELIVERY_INTERRUPT,
     MESSAGE_CAPABILITY,
@@ -180,6 +182,7 @@ class PeerService:
         self,
         *,
         identity: HostIdentity,
+        home: Path,
         state: PeerState,
         config: BrokerConfig,
         catalog: Any,
@@ -190,6 +193,8 @@ class PeerService:
         if not isinstance(identity, HostIdentity) or not isinstance(state, PeerState):
             raise BrokerError.invalid_request()
         self.identity = identity
+        self._home = home
+        self._discovery_lock = threading.Lock()
         self.state = state
         self.config = config
         self.catalog = catalog
@@ -250,25 +255,17 @@ class PeerService:
             max_response_bytes=self.config.limits.max_result_bytes,
             bootstrap=True,
         )
-        discovery = PeerDiscovery(
-            host_id=self.host_id,
-            hostname=_hostname(),
-            fingerprint_value=self.identity.certificate.fingerprint,
-            endpoints=self._discovery_endpoints,
-            capabilities=self._discovery_capabilities,
-            on_announce=self._on_announce,
-        )
         try:
             server.start()
             pairing_server.start()
             self._server = server
             self._pairing_server = pairing_server
-            self._discovery = discovery
-            discovery.start()
+            self.reload_discovery()
             self._start_host_refresh()
         except BaseException:
             self._stop_host_refresh()
-            discovery.stop()
+            if self._discovery is not None:
+                self._discovery.stop()
             pairing_server.stop()
             server.stop()
             self._server = None
@@ -277,15 +274,34 @@ class PeerService:
             raise
         return server
 
+    def reload_discovery(self) -> None:
+        with self._discovery_lock:
+            enabled = discovery_enabled(self._home)
+            if not enabled and self._discovery is not None:
+                self._discovery.stop()
+                self._discovery = None
+            elif enabled and self._discovery is None and self._server is not None:
+                discovery = PeerDiscovery(
+                    host_id=self.host_id,
+                    hostname=_hostname(),
+                    fingerprint_value=self.identity.certificate.fingerprint,
+                    endpoints=self._discovery_endpoints,
+                    capabilities=self._discovery_capabilities,
+                    on_announce=self._on_announce,
+                )
+                discovery.start()
+                self._discovery = discovery
+
     def stop_listener(self) -> None:
         self._stop_host_refresh()
-        discovery, self._discovery = self._discovery, None
-        if discovery is not None:
-            discovery.stop()
-        pairing_server, self._pairing_server = self._pairing_server, None
+        with self._discovery_lock:
+            discovery, self._discovery = self._discovery, None
+            pairing_server, self._pairing_server = self._pairing_server, None
+            server, self._server = self._server, None
+            if discovery is not None:
+                discovery.stop()
         if pairing_server is not None:
             pairing_server.stop()
-        server, self._server = self._server, None
         if server is not None:
             server.stop()
 
@@ -637,11 +653,12 @@ class PeerService:
                 continue
             self._candidates[candidate.host_id] = candidate
             self._presence.seen(candidate.host_id, ttl_seconds=None)
-        discovery = self._discovery
-        if timeout_seconds > 0 and discovery is not None:
-            remaining = max(0, int(deadline - time.monotonic() + 0.999))
-            for record in discovery.discover(remaining, direct_endpoints):
-                self._on_announce(record)
+        with self._discovery_lock:
+            discovery = self._discovery
+            if timeout_seconds > 0 and discovery is not None:
+                remaining = max(0, int(deadline - time.monotonic() + 0.999))
+                for record in discovery.discover(remaining, direct_endpoints):
+                    self._on_announce(record)
         self._prune_announced()
         candidates = sorted(
             self._candidates.values(), key=lambda candidate: candidate.host_id

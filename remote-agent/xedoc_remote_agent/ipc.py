@@ -468,6 +468,11 @@ class LocalIpcServer:
                 raise BrokerError.unavailable()
             callback()
             result = {"status": "shutdownRequested"}
+        elif method == "host/discovery/reload":
+            _require_absent_lease(extension_lease)
+            _exact_fields(params, set())
+            self._peer().reload_discovery()
+            result = {"applied": True}
         elif method == "host/list":
             _require_absent_lease(extension_lease)
             result = self._peer().hosts_list(params)

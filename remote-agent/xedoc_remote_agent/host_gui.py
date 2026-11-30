@@ -22,6 +22,7 @@ from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
 from .errors import BrokerError, ErrorCode
+from .discovery_settings import discovery_enabled, save_discovery
 from .host_auth import HostAuth
 from .host_ca import (
     HostCA,
@@ -121,6 +122,26 @@ class HostServer(ThreadingHTTPServer):
         self.ca_discovery: HostCADiscovery | None = None
         self.host_discovery: HostGuiDiscovery | None = None
         self.bonjour: HostGuiBonjour | None = None
+        self.discovery_lock = threading.Lock()
+        self.discovery_closing = False
+        self.configure_discovery(discovery_enabled(home))
+        try:
+            self.local_access = LocalHostAccess(self, home)
+            self.bridge_access = HostBridgeAccess(self, home)
+        except BaseException:
+            self.server_close()
+            self.workspaces.close()
+            raise
+
+    def configure_discovery(self, enabled: bool) -> None:
+        for name in ("bonjour", "host_discovery", "ca_discovery"):
+            discovery = getattr(self, name)
+            if discovery is not None:
+                discovery.stop()
+                setattr(self, name, None)
+        if not enabled or self.discovery_closing:
+            return
+        tls_config = self.tls_config
         ca_certificate = self.ca.directory / "server-cert.pem"
         ca_key = self.ca.directory / "server-key.pem"
         if (
@@ -149,13 +170,6 @@ class HostServer(ThreadingHTTPServer):
                 self.host_discovery = discovery
             else:
                 logging.warning("Host GUI LAN discovery is unavailable")
-        try:
-            self.local_access = LocalHostAccess(self, home)
-            self.bridge_access = HostBridgeAccess(self, home)
-        except BaseException:
-            self.server_close()
-            self.workspaces.close()
-            raise
 
     def origin_for_authority(self, authority: str) -> str:
         scheme = "https" if self.secure else "http"
@@ -167,15 +181,9 @@ class HostServer(ThreadingHTTPServer):
         if hasattr(self, "local_access"):
             self.local_access.close()
         self.push.close()
-        if self.bonjour is not None:
-            self.bonjour.stop()
-            self.bonjour = None
-        if self.host_discovery is not None:
-            self.host_discovery.stop()
-            self.host_discovery = None
-        if self.ca_discovery is not None:
-            self.ca_discovery.stop()
-            self.ca_discovery = None
+        with self.discovery_lock:
+            self.discovery_closing = True
+            self.configure_discovery(False)
         self.session_guis.close()
         self.terminals.close()
         self.plugin_panels.close()
@@ -651,6 +659,31 @@ class HostHandler(BaseHTTPRequestHandler):
             account = self.server.auth.account(token)
             admin = account["role"] == "admin"
             service = self.server.workspaces
+            can_configure_discovery = local_token is not None and admin
+            if path == "/api/settings/discovery":
+                if not can_configure_discovery:
+                    raise PermissionError("Discovery settings require local owner access")
+                with self.server.discovery_lock:
+                    if self.server.discovery_closing:
+                        raise BrokerError.unavailable()
+                    if self.command == "GET":
+                        self.reply(200, {"enabled": discovery_enabled(service.home)})
+                    elif self.command == "POST":
+                        if set(body) != {"enabled"} or type(body["enabled"]) is not bool:
+                            raise ValueError("enabled must be a boolean")
+                        from .ipc import LocalIpcClient
+
+                        enabled = body["enabled"]
+                        save_discovery(service.home, enabled)
+                        self.server.configure_discovery(enabled)
+                        LocalIpcClient(
+                            xedoc_home=service.home, timeout_seconds=60,
+                            max_message_bytes=64 * 1024, max_result_bytes=64 * 1024,
+                        ).call("host/discovery/reload", {})
+                        self.reply(200, {"enabled": enabled, "applied": True})
+                    else:
+                        self.reply(405, {"error": "Method not allowed"})
+                return
             if self.command == "GET" and path == "/api/push/status":
                 self.reply(200, self.server.push.status())
                 return
@@ -739,6 +772,7 @@ class HostHandler(BaseHTTPRequestHandler):
                         "account": account,
                         "hostname": self.server.hostname,
                         "instanceId": self.server.instance_id,
+                        "canConfigureDiscovery": can_configure_discovery,
                     },
                 )
                 return
@@ -1453,15 +1487,17 @@ def main(argv=None) -> int:
                             )
                         )
                     else:
+                        lan_discovery = discovery_enabled(args.xedoc_home)
                         print(
-                            "Searching the local network for an IPv4-reachable coordinator CA...",
+                            "Searching the local network for an IPv4-reachable coordinator CA..."
+                            if lan_discovery else "Local network discovery is disabled.",
                             flush=True,
                         )
                         try:
                             candidates = discover_shared_cas(
                                 current_origin=origin,
                                 local_hostnames=(socket.gethostname(),),
-                            )
+                            ) if lan_discovery else ()
                         except OSError as error:
                             print(f"CA discovery failed: {error}", flush=True)
                             candidates = ()
