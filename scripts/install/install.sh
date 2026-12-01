@@ -1217,8 +1217,13 @@ configure_host_bridge() (
     fi
   fi
   step "Setting up the host bridge connector and verifying its public route"
-  if "$bridge_command" device-pairing setup --xedoc-home "$XEDOC_HOME_DIR"; then
-    step "Host bridge connector is ready"
+  if bridge_result="$("$bridge_command" device-pairing setup --xedoc-home "$XEDOC_HOME_DIR")"; then
+    printf '%s\n' "$bridge_result"
+    if printf '%s\n' "$bridge_result" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"disabled"'; then
+      step "Bridge access remains disabled by this computer's saved setting"
+    else
+      step "Host bridge connector is ready"
+    fi
   else
     printf 'WARNING: Bridge setup is incomplete. Direct host pairing is unchanged. Provision this host'\''s transport credentials, then run:\n  "%s" device-pairing setup --xedoc-home "%s"\n' \
       "$bridge_command" "$XEDOC_HOME_DIR" >&2

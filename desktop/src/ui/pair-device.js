@@ -13,6 +13,10 @@ const model = {
   invitationID: "", preview: null, expiresAt: 0, status: "pending", failure: null, working: false,
   scopeChoices: null, scopeMode: "all", scope: { workspaces: [], projects: Object.create(null) }, invitationScope: "",
 };
+$("setup").before(Object.assign(document.createElement("p"), {
+  id: "bridge-disabled", className: "secondary", hidden: true,
+  textContent: "Bridge access is disabled on this host. Enable Bridge access in Settings on that computer, or choose Local network · Direct.",
+}));
 
 function selectedScope() {
   if (model.scopeMode === "all") return null;
@@ -139,11 +143,12 @@ async function update(create) {
       model.suggestedPort = null;
       if (model.route === "bridge") {
         const setup = await request("device/bridge-setup");
-        if (!["ready", "mismatch", "unreachable", "unconfigured"].includes(setup.status)) {
+        if (!["ready", "mismatch", "unreachable", "unconfigured", "disabled"].includes(setup.status)) {
           throw new Error("Update the host to check bridge port availability.");
         }
         model.bridgeStatus = setup.status;
-        model.suggestedPort = typeof setup.suggestedOrigin === "string" ? suggestedPort(setup.suggestedOrigin) : null;
+        model.suggestedPort = setup.status !== "disabled" && typeof setup.suggestedOrigin === "string"
+          ? suggestedPort(setup.suggestedOrigin) : null;
         model.canInvite &&= setup.status === "ready";
       }
     }
@@ -210,7 +215,9 @@ function render() {
   $("invitation").hidden = completed || !preview;
   $("ready").hidden = completed || Boolean(preview) || !model.canInvite;
   const needsSetup = !completed && !preview && !model.canInvite && model.enabled !== null;
-  $("setup").hidden = !needsSetup || model.route !== "bridge";
+  const bridgeDisabled = model.bridgeStatus === "disabled";
+  $("bridge-disabled").hidden = !needsSetup || model.route !== "bridge" || !bridgeDisabled;
+  $("setup").hidden = !needsSetup || model.route !== "bridge" || bridgeDisabled;
   $("lan-setup").hidden = !needsSetup || model.route !== "direct";
   $("checking").hidden = completed || Boolean(preview) || model.canInvite || model.enabled !== null
     || Boolean(model.failure);

@@ -24,6 +24,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
+from .bridge_settings import bridge_enabled, bridge_lock
 from .host_bridge_setup import _addresses, _port_state, bridge_setup, check_bridge_route
 from .host_gui_config import _write_file
 
@@ -303,6 +304,7 @@ def _start_service(service, binary, config, directory):
             timeout=15,
             check=False,
         )
+        _run(["launchctl", "enable", f"{domain}/{label}"])
         _run(["launchctl", "bootstrap", domain, str(path)])
 
 
@@ -372,6 +374,8 @@ def setup_connector(home, origin=None, ca_path=None, cert_path=None, key_path=No
     from .host_gui_bridge import load_bridge_config
 
     home = home.expanduser().resolve()
+    if not bridge_enabled(home):
+        return {"status": "disabled", "origin": None, "service": None}
     credentials = _credentials(home, ca_path, cert_path, key_path)
     service = _service(home)
     existing = load_bridge_config(home)
@@ -444,7 +448,10 @@ def setup_connector(home, origin=None, ca_path=None, cert_path=None, key_path=No
     config_path = directory / "frpc.toml"
     _write_file(config_path, content.encode())
     candidate.unlink()
-    _start_service(service, binary, config_path, directory)
+    with bridge_lock(home):
+        if not bridge_enabled(home):
+            raise ValueError("Bridge access was disabled during setup; connector not started")
+        _start_service(service, binary, config_path, directory)
     route = SimpleNamespace(origin=config.origin, tls_certificate=leaf)
     deadline = time.monotonic() + 20
     while True:

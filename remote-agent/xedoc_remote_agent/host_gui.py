@@ -22,6 +22,7 @@ from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
 from .errors import BrokerError, ErrorCode
+from .bridge_settings import bridge_enabled
 from .discovery_settings import discovery_enabled, save_discovery
 from .host_auth import HostAuth
 from .host_ca import (
@@ -92,6 +93,7 @@ class HostServer(ThreadingHTTPServer):
             HostDevicePairing(home) if tls_config.tls_client_ca is not None else None
         )
         self.pairing_lock = threading.Lock()
+        self.bridge_closing = False
         if self.device_pairing is not None and not self.secure:
             raise ValueError("Paired device access requires HTTPS")
         self.hostname = host_hostname()
@@ -128,6 +130,13 @@ class HostServer(ThreadingHTTPServer):
         try:
             self.local_access = LocalHostAccess(self, home)
             self.bridge_access = HostBridgeAccess(self, home)
+            if not bridge_enabled(home):
+                from .host_bridge_service import stop_connector
+
+                try:
+                    stop_connector(home)
+                except (OSError, ValueError):
+                    logging.exception("Could not stop the disabled bridge connector")
         except BaseException:
             self.server_close()
             self.workspaces.close()
@@ -177,7 +186,9 @@ class HostServer(ThreadingHTTPServer):
 
     def server_close(self):
         if hasattr(self, "bridge_access"):
-            self.bridge_access.close()
+            with self.pairing_lock:
+                self.bridge_closing = True
+                self.bridge_access.close()
         if hasattr(self, "local_access"):
             self.local_access.close()
         self.push.close()
@@ -671,6 +682,11 @@ class HostHandler(BaseHTTPRequestHandler):
                 unpair_request(self, path, body, account, local_token)
                 return
             can_configure_discovery = local_token is not None and admin
+            if path == "/api/settings/bridge":
+                from .host_bridge_control import bridge_settings_request
+
+                bridge_settings_request(self, body, can_configure_discovery)
+                return
             if path == "/api/settings/discovery":
                 if not can_configure_discovery:
                     raise PermissionError("Discovery settings require local owner access")
@@ -784,6 +800,7 @@ class HostHandler(BaseHTTPRequestHandler):
                         "hostname": self.server.hostname,
                         "instanceId": self.server.instance_id,
                         "canConfigureDiscovery": can_configure_discovery,
+                        "canConfigureBridge": can_configure_discovery,
                     },
                 )
                 return
@@ -1233,6 +1250,8 @@ class HostHandler(BaseHTTPRequestHandler):
                     raise ValueError("Expected an empty bridge reload request")
                 with pairing_server.pairing_lock:
                     home = pairing_server.workspaces.home
+                    if pairing_server.bridge_closing or not bridge_enabled(home):
+                        raise ValueError("Bridge access is disabled in this computer's Settings")
                     config = load_bridge_config(home)
                     if config is None:
                         raise ValueError("Configure the bridge before starting its connector")
@@ -1245,7 +1264,12 @@ class HostHandler(BaseHTTPRequestHandler):
                     self.reply(200, {"enabled": True, "origin": bridge.origin})
                 return
             if self.command == "GET" and path == "/api/device/bridge-setup":
-                self.reply(200, bridge_setup(bridge))
+                if not bridge_enabled(service.home):
+                    self.reply(200, {
+                        "status": "disabled", "origin": None, "suggestedOrigin": None,
+                    })
+                else:
+                    self.reply(200, bridge_setup(bridge))
                 return
             if self.command == "GET" and path == "/api/device/pairing":
                 self.reply(200, {

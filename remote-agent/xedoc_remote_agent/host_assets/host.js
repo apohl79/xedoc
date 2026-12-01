@@ -27,6 +27,7 @@
   let hostDiscoveryGeneration = 0;
   let settingsRequest = 0;
   let discoverySetting = null;
+  let bridgeSetting = null;
   const sessionFrames = new Map();
   const openedSessions = new Map();
   function hideSessionFrame(frame) {
@@ -1617,11 +1618,18 @@
   byId("settings-button").addEventListener("click", () => {
     const request = ++settingsRequest;
     discoverySetting = null;
+    bridgeSetting = null;
     byId("sans-font").value = window.xedocSansFont();
     byId("mono-font").value = window.xedocMonoFont();
+    byId("computer-settings").hidden = !state?.canConfigureDiscovery && !state?.canConfigureBridge;
     byId("discovery-settings").hidden = !state?.canConfigureDiscovery;
+    byId("discovery-enabled").checked = false;
     byId("discovery-enabled").disabled = true;
     byId("discovery-status").textContent = "Loading discovery setting…";
+    byId("bridge-settings").hidden = !state?.canConfigureBridge;
+    byId("bridge-enabled").checked = false;
+    byId("bridge-enabled").disabled = true;
+    byId("bridge-status").textContent = "Loading bridge setting…";
     byId("settings-dialog").showModal();
     if (state?.canConfigureDiscovery) run(async () => {
       try {
@@ -1636,20 +1644,60 @@
         if (request === settingsRequest) byId("discovery-status").textContent = error.message;
       }
     });
+    if (state?.canConfigureBridge) run(async () => {
+      try {
+        const result = await api("settings/bridge");
+        if (request !== settingsRequest) return;
+        if (typeof result.enabled !== "boolean" || typeof result.configured !== "boolean") {
+          throw new Error("Unexpected bridge setting from the host.");
+        }
+        bridgeSetting = result.enabled;
+        byId("bridge-enabled").checked = result.enabled;
+        byId("bridge-enabled").disabled = false;
+        byId("bridge-status").textContent = result.configured ? "" : "Bridge setup required on this computer before it can connect.";
+      } catch (error) {
+        if (request === settingsRequest) byId("bridge-status").textContent = error.message;
+      }
+    });
   });
   byId("settings-dialog").addEventListener("close", () => { settingsRequest++; });
   form("settings-form", async (data) => {
-    const enabled = data.has("discoveryEnabled");
-    if (discoverySetting !== null && enabled !== discoverySetting) {
+    const request = settingsRequest;
+    const discoveryEnabled = discoverySetting !== null && !byId("discovery-enabled").disabled
+      ? data.has("discoveryEnabled") : null;
+    const bridgeEnabled = bridgeSetting !== null && !byId("bridge-enabled").disabled
+      ? data.has("bridgeEnabled") : null;
+    if (discoveryEnabled !== null && discoveryEnabled !== discoverySetting) {
       try {
-        const result = await api("settings/discovery", { enabled });
-        if (result.enabled !== enabled || result.applied !== true) {
+        const result = await api("settings/discovery", { enabled: discoveryEnabled });
+        if (request !== settingsRequest) return;
+        if (result.enabled !== discoveryEnabled || result.applied !== true) {
           throw new Error("The discovery setting could not be applied. Try again.");
         }
-        discoverySetting = enabled;
+        discoverySetting = discoveryEnabled;
       } catch (error) {
+        if (request !== settingsRequest) return;
         byId("discovery-status").textContent = error.message;
         throw error;
+      }
+    }
+    if (bridgeEnabled !== null && bridgeEnabled !== bridgeSetting) {
+      byId("bridge-enabled").disabled = true;
+      byId("bridge-status").textContent = "Applying bridge setting…";
+      try {
+        const result = await api("settings/bridge", { enabled: bridgeEnabled });
+        if (request !== settingsRequest) return;
+        if (result.enabled !== bridgeEnabled || typeof result.configured !== "boolean" || result.applied !== true) {
+          throw new Error("The bridge setting could not be applied. Try again.");
+        }
+        bridgeSetting = result.enabled;
+        byId("bridge-status").textContent = result.configured ? "" : "Bridge setup required on this computer before it can connect.";
+      } catch (error) {
+        if (request !== settingsRequest) return;
+        byId("bridge-status").textContent = error.message;
+        throw error;
+      } finally {
+        if (request === settingsRequest) byId("bridge-enabled").disabled = false;
       }
     }
     // Same-origin session frames pick this up through their storage event.
@@ -1657,7 +1705,7 @@
     localStorage.setItem("xedoc-sans-font", data.get("sansFont"));
     window.xedocApplySansFont();
     await terminals.setFont();
-    byId("settings-dialog").close();
+    if (request === settingsRequest) byId("settings-dialog").close();
   });
   setInterval(() => {
     if (state && !byId("host-view").hidden) {

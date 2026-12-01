@@ -281,8 +281,11 @@ class HostDevicePairing:
 
 
 def _bridge_config(home, pairing, bridge_origin):
+    from .bridge_settings import bridge_enabled
     from .host_gui_bridge import load_bridge_config
 
+    if not bridge_enabled(home):
+        raise ValueError("Bridge access is disabled in this computer's Settings")
     bridge_home = home / "bridge"
     direct = HostGuiConfig.load(home)
     config = load_bridge_config(home)

@@ -4,8 +4,10 @@ from http.server import ThreadingHTTPServer
 import logging
 import os
 from pathlib import Path
+import socket
 import threading
 
+from .bridge_settings import bridge_enabled
 from .host_device_pairing import HostDevicePairing
 from .host_gui_config import HostGuiConfig
 
@@ -43,6 +45,9 @@ class BridgeHostServer(ThreadingHTTPServer):
         self.tls_certificate = config.tls_cert.read_bytes()
         self.device_pairing = HostDevicePairing(home)
         self.slots = threading.BoundedSemaphore(48)
+        self.connections = set()
+        self.connections_lock = threading.Lock()
+        self.closing = False
         super().__init__((config.listen_address, config.port), host_server.RequestHandlerClass)
 
     def __getattr__(self, name):
@@ -64,19 +69,42 @@ class BridgeHostServer(ThreadingHTTPServer):
     def process_request_thread(self, request, client_address):
         try:
             request.settimeout(15)
-            request = self.tls_context.wrap_socket(request, server_side=True)
+            request = self.tls_context.wrap_socket(
+                request, server_side=True, do_handshake_on_connect=False
+            )
+            with self.connections_lock:
+                if self.closing:
+                    self.shutdown_request(request)
+                    return
+                self.connections.add(request)
+            request.do_handshake()
             super().process_request_thread(request, client_address)
         except OSError:
             logging.warning("Host GUI bridge TLS connection failed", exc_info=True)
             self.shutdown_request(request)
         finally:
+            with self.connections_lock:
+                self.connections.discard(request)
             self.slots.release()
+
+    def server_close(self):
+        with self.connections_lock:
+            self.closing = True
+            for connection in self.connections:
+                try:
+                    connection.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                connection.close()
+        super().server_close()
 
 
 class HostBridgeAccess:
     def __init__(self, server, home: Path):
         self.server = None
         self.thread = None
+        if not bridge_enabled(home):
+            return
         try:
             config = load_bridge_config(home)
             if config is None:
