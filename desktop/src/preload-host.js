@@ -38,8 +38,10 @@ function hostNativeScript(isMac) {
   document.addEventListener("DOMContentLoaded", () => {
     const style = document.createElement("style");
     style.textContent = (isMac ? `
-      #sidebar .sidebar-brand { padding-left: 76px; }
-      #sidebar .sidebar-brand strong { font-size: 0; }
+      #sidebar .sidebar-brand { padding-left: 64px; }
+      #sidebar .sidebar-brand-label { align-items: center; }
+      #sidebar .sidebar-brand strong { display: none; }
+      #sidebar #host-name-button { flex: 1; min-width: 0; max-width: none; padding-left: 0; }
       #sidebar .brand-mark { display: none; }
       #host-view { padding-left: 222px; }
       #sidebar { left: 2px; transform: translateX(calc(-100% - 2px)); }

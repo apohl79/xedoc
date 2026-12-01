@@ -35,7 +35,7 @@
       #sidebar .sidebar-brand { padding-left: 52px; }
       #sidebar .sidebar-brand-label { justify-content: flex-start; }
       #sidebar .sidebar-brand strong { display: none; }
-      #sidebar #host-name-button { margin: 0 auto 0 0; padding-left: 0; text-align: left; }
+      #sidebar #host-name-button { flex: 1; min-width: 0; max-width: none; margin: 0; padding-left: 0; text-align: left; }
       #sidebar #host-actions-button { margin-left: auto; }
       #sidebar .brand-mark { display: none; }
       #host-view { padding-left: 222px; }
