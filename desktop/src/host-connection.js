@@ -397,7 +397,8 @@ class HostConnection {
           });
           return;
         }
-        const url = validatedWebsiteURL(event.url);
+        const blank = event.url === "about:blank";
+        const url = blank ? new URL("about:blank") : validatedWebsiteURL(event.url);
         if (this.websites.size >= 64 || panel || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
             || !url) return;
         const created = new WebsitePanel({
@@ -420,7 +421,12 @@ class HostConnection {
         created.view.webContents.on("context-menu", (_event, params) => this.showContextMenu(created.view.webContents, params));
         this.websites.set(id, created);
         this.window.contentView.addChildView(created.view, 0);
-        created.load(url.href);
+        if (blank) {
+          created.title = "New tab";
+          created.changed();
+        } else {
+          created.load(url.href);
+        }
         break;
       }
       case "layout": {

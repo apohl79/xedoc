@@ -18,6 +18,11 @@ window.XedocPluginPanels = class {
     this.tabs = document.getElementById("plugin-panel-tabs");
     this.frames = document.getElementById("plugin-panel-frames");
     this.divider = document.getElementById("plugin-panel-divider");
+    this.newBrowserTab = document.getElementById("new-browser-tab");
+    this.newBrowserTab.addEventListener("click", () => this.run(() => {
+      document.getElementById("session-menu").hidePopover();
+      this.openEmptyWebsite();
+    }));
     window.xedocOpenWebsite = (url, options = {}) => {
       const opener = this.entries.get(options.openerPanelId);
       return this.openWebsite(url, false, opener ? {
@@ -244,6 +249,11 @@ window.XedocPluginPanels = class {
     return true;
   }
 
+  openEmptyWebsite() {
+    const panelId = this.openWebsite("about:blank", true);
+    this.entries.get(panelId)?.address.focus();
+  }
+
   openWebsite(url, requireNative = false, options = {}) {
     const key = options.key || this.contextKey(this.context());
     if (!key || [...this.entries.values()].filter((entry) => entry.website).length >= 64) {
@@ -251,7 +261,8 @@ window.XedocPluginPanels = class {
       return;
     }
     const parsed = new URL(url);
-    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) {
+    const blank = url === "about:blank";
+    if (!blank && (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password)) {
       throw new Error("Only HTTP and HTTPS website URLs are allowed.");
     }
     if (requireNative && !window.webkit?.messageHandlers?.xedocDesktop) {
@@ -277,7 +288,8 @@ window.XedocPluginPanels = class {
     button("Reload website", "↻", "reload");
     const address = document.createElement("input");
     address.setAttribute("aria-label", "Website address");
-    address.value = url;
+    address.value = blank ? "" : url;
+    address.placeholder = "Enter website address";
     address.addEventListener("click", () => address.select());
     toolbar.append(address);
     if (/\bElectron\//.test(navigator.userAgent)) {
@@ -299,7 +311,7 @@ window.XedocPluginPanels = class {
     viewport.className = "website-viewport";
     frame.append(toolbar, error, viewport);
     this.entries.set(panelId, {
-      panelId, title: parsed.hostname, url: parsed.href, key, frame, website: true,
+      panelId, title: blank ? "New tab" : parsed.hostname, url: parsed.href, key, frame, website: true,
       presentation: options.presentation || "foreground",
       address, back, forward, error, viewport,
     });
@@ -364,6 +376,8 @@ window.XedocPluginPanels = class {
   }
 
   render() {
+    const nativeBrowser = !!window.webkit?.messageHandlers?.xedocDesktop;
+    this.newBrowserTab.hidden = !this.key || !nativeBrowser;
     const visible = [...this.entries.values()].filter((entry) => entry.key === this.key);
     const foreground = visible.filter((entry) => entry.presentation !== "background");
     if (!foreground.some((entry) => entry.panelId === this.selected.get(this.key))) {
@@ -476,6 +490,16 @@ window.XedocPluginPanels = class {
       }
       tab.append(select, expand, browser, close);
       this.tabs.append(tab);
+    }
+    if (this.key && nativeBrowser) {
+      const add = document.createElement("button");
+      add.type = "button";
+      add.className = "new-browser-tab";
+      add.textContent = "＋";
+      add.title = "New browser tab";
+      add.setAttribute("aria-label", add.title);
+      add.addEventListener("click", () => this.run(() => this.openEmptyWebsite()));
+      this.tabs.append(add);
     }
     this.container.hidden = !visible.length;
     this.container.classList.toggle("background-only", visible.length > 0 && !foreground.length);

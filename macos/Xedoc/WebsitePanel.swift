@@ -133,7 +133,8 @@ extension HostConnection {
         case "open":
             guard websites.count < 64, websites[id] == nil, UUID(uuidString: id) != nil,
                   let container = webView.superview,
-                  let text = event["url"] as? String, let url = WebsitePanel.validatedURL(text) else { return }
+                  let text = event["url"] as? String,
+                  text == "about:blank" || WebsitePanel.validatedURL(text) != nil else { return }
             let panel = WebsitePanel()
             websites[id] = panel
             panel.openNew = { [weak self, weak panel] url in
@@ -152,7 +153,9 @@ extension HostConnection {
                 self.webView.callAsyncJavaScript("window.xedocWebsiteState?.(state)",
                     arguments: ["state": state], in: nil, in: .page) { _ in }
             }
-            panel.load(url)
+            if let url = WebsitePanel.validatedURL(text) {
+                panel.load(url)
+            }
         case "layout":
             for (key, panel) in websites { panel.webView.isHidden = key != id }
             guard let panel = websites[id], let rect = event["rect"] as? [String: Double],
