@@ -38,6 +38,11 @@ function isStringMap(value) {
     && Object.values(value).every((item) => typeof item === "string");
 }
 
+function validHostname(value) {
+  return typeof value === "string" && value.length > 0 && Array.from(value).length <= 255
+    && !/[\p{Cc}\p{Cf}]/u.test(value);
+}
+
 function rawPublicKey(key) {
   const jwk = key.export({ format: "jwk" });
   if (jwk.crv !== "P-256") return Buffer.alloc(0);
@@ -131,6 +136,7 @@ function decodeRecord(entry, origin) {
     route: entry.route ?? null,
     pairingCA: entry.pairingCA ?? null,
     hostId: entry.hostId ?? null,
+    hostname: validHostname(entry.hostname) ? entry.hostname : null,
   } : null;
   if (!record || record.origin !== origin || !record.serverCA || !record.serverCertificate || !record.certificate
       || !record.privateKey || !["safeStorage", "none"].includes(record.protection)
@@ -244,10 +250,9 @@ async function availableHost(host) {
     if ([401, 403].includes(response.status)) throw identityFailure();
     const info = response.status === 200 && response.body ? JSON.parse(response.body.toString("utf8")) : null;
     const hostname = isStringMap(info) ? info.hostname : null;
-    if (typeof hostname !== "string" || !hostname || Array.from(hostname).length > 255
-        || /[\p{Cc}\p{Cf}]/u.test(hostname)) return null;
+    if (!validHostname(hostname)) return null;
     const pairingId = /^[0-9a-f]{64}$/.test(info.pairingId) ? info.pairingId : null;
-    rememberAuthority(record, info.pairingCA);
+    rememberHostInfo(record, info);
     return { hostname, url: host.url, route: record.route ?? "direct", pairingId };
   } catch (error) {
     if (error.identityFailure) throw error;
@@ -290,7 +295,7 @@ async function performPair(invitation, name) {
       target: "api/host-info", limit: 4096, idle: 3_000, total: 4_000,
     }).catch(() => null);
     if (response?.status === 200) {
-      if (response.body) rememberAuthority(previous, JSON.parse(response.body.toString("utf8")).pairingCA);
+      if (response.body) rememberHostInfo(previous, JSON.parse(response.body.toString("utf8")));
       await enrollAgents(previous);
       return url.href;
     }
@@ -348,7 +353,7 @@ async function performPair(invitation, name) {
   };
   if (full()) throw new Error("Paired host limit reached.");
   writeStore([...readStore().filter((item) => item?.origin !== entry.origin), entry]);
-  rememberAuthority(stored(url.href), pairingCA);
+  rememberHostInfo(stored(url.href), { pairingCA });
   await enrollAgents(stored(url.href));
   return url.href;
 }
@@ -443,11 +448,14 @@ function signedBy(record, authority) {
   }
 }
 
-function rememberAuthority(record, authority) {
-  if (!signedBy(record, authority)) return;
+function rememberHostInfo(record, info) {
+  const metadata = {};
+  if (signedBy(record, info.pairingCA)) metadata.pairingCA = info.pairingCA;
+  if (validHostname(info.hostname)) metadata.hostname = info.hostname;
   const entries = readStore();
-  if (!entries.some((entry) => entry.storeID === record.storeID && entry.pairingCA !== authority)) return;
-  writeStore(entries.map((entry) => entry.storeID === record.storeID ? { ...entry, pairingCA: authority } : entry));
+  if (!entries.some((entry) => entry.storeID === record.storeID
+      && Object.entries(metadata).some(([key, value]) => entry[key] !== value))) return;
+  writeStore(entries.map((entry) => entry.storeID === record.storeID ? { ...entry, ...metadata } : entry));
 }
 
 function savedPairings() {
@@ -457,7 +465,9 @@ function savedPairings() {
     const authority = records.find((item) => signedBy(record, item.pairingCA))?.pairingCA ?? null;
     let group = groups.find((item) => authority && item.pairingCA === authority);
     if (!group) {
-      group = { origin: record.origin, hostname: bareHostname(new URL(record.origin).hostname),
+      const hostname = records.find((item) => item.hostname
+        && (item.storeID === record.storeID || authority && signedBy(item, authority)))?.hostname;
+      group = { origin: record.origin, hostname: hostname ?? bareHostname(new URL(record.origin).hostname),
         pairingCA: authority, origins: [] };
       groups.push(group);
     }
