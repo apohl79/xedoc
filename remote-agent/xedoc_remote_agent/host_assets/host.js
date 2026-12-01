@@ -688,6 +688,34 @@
     applyProjectActivity(workspaceId, result.projects || []);
   }
 
+  async function refreshProjectSessions() {
+    const workspaceId = selectedWorkspace;
+    const projectName = selectedProject;
+    const generation = accountGeneration;
+    const viewRequest = projectViewRequest;
+    const request = sessionRequest;
+    if (!workspaceId || !projectName || pendingSessionList?.()) return;
+    const result = await api(query("project/sessions", { workspaceId, projectName }));
+    if (!state || generation !== accountGeneration || viewRequest !== projectViewRequest
+      || request !== sessionRequest || workspaceId !== selectedWorkspace
+      || projectName !== selectedProject) return;
+    const sessions = result.sessions || [];
+    sessionCache.set(projectSessionKey(workspaceId, projectName), sessions);
+    const tabs = byId("sessions");
+    const visible = new Set([...tabs.children].map((tab) => tab.dataset.threadId));
+    const terminalTab = tabs.querySelector(".terminal-tab");
+    for (const session of projectSessions(sessions)) {
+      if (!visible.has(session.threadId)) {
+        tabs.insertBefore(sessionTab(session), terminalTab);
+        visible.add(session.threadId);
+      }
+    }
+    if (!sessions.length) return;
+    byId("session-empty").hidden = true;
+    activity.paint();
+    if (!activeThread && !terminals.active) await openSession(sessions[0].threadId);
+  }
+
   async function refreshRestartState() {
     if (refreshingRestartState) return;
     refreshingRestartState = true;
@@ -724,6 +752,7 @@
           activity.markVisible();
         }
       }
+      await refreshProjectSessions();
       if (previous?.restartRequired && !state.restartRequired) {
         notice("Workspace configuration saved. The broker restarted automatically.");
         window.setTimeout(() => {
