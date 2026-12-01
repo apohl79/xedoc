@@ -1106,6 +1106,11 @@ pub enum EventMsg {
     /// been applied to the session configuration.
     ThreadSettingsApplied(ThreadSettingsAppliedEvent),
 
+    /// The agent explicitly renamed its current session.
+    ThreadNameUpdated {
+        name: String,
+    },
+
     /// Agent has completed all actions.
     /// v1 wire format uses `task_complete`; accept `turn_complete` for v2 interop.
     #[serde(rename = "task_complete", alias = "turn_complete")]

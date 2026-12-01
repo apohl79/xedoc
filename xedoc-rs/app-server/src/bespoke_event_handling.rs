@@ -1445,6 +1445,33 @@ pub(crate) async fn apply_bespoke_event_handling(
                 ))
                 .await;
         }
+        EventMsg::ThreadNameUpdated { name } => {
+            let _thread_list_state_permit = match thread_list_state_permit.acquire().await {
+                Ok(permit) => permit,
+                Err(err) => {
+                    error!(
+                        "failed to acquire thread list state permit for thread name update: {err}"
+                    );
+                    return;
+                }
+            };
+            outgoing
+                .send_server_notification(ServerNotification::ThreadNameUpdated(
+                    xedoc_app_server_protocol::ThreadNameUpdatedNotification {
+                        thread_id: conversation_id.to_string(),
+                        thread_name: Some(name.clone()),
+                        source: xedoc_app_server_protocol::ThreadNameUpdateSource::User,
+                    },
+                ))
+                .await;
+            session_script_registry
+                .publish_session_title_updated(
+                    &session_script_outgoing,
+                    conversation_id,
+                    Some(name),
+                )
+                .await;
+        }
         EventMsg::ThreadSettingsApplied(thread_settings_event) => {
             let thread_settings =
                 thread_settings_from_core_snapshot(thread_settings_event.thread_settings);

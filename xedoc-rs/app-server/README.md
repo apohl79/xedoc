@@ -1685,6 +1685,14 @@ Within the same turn, granted permissions are sticky: later shell-like tool call
 
 If the session approval policy uses `Granular` with `request_permissions: false`, standalone `request_permissions` tool calls are auto-denied and no `item/permissions/requestApproval` prompt is sent. Inline `with_additional_permissions` command requests remain controlled by `sandbox_approval`, and any previously granted permissions remain sticky for later shell-like calls in the same turn.
 
+### Session naming tool
+
+Agents can call the built-in `rename_session` tool with `{ "name": "Session title" }`
+to name their current session. Names use the same normalization and persistence as
+`thread/name/set`; blank names are rejected. Successful updates emit
+`thread/name/updated` with source `user`, and automatic naming preserves the explicit
+title. The tool cannot target another thread and requires a persisted session.
+
 ### Dynamic tool calls (experimental)
 
 `dynamicTools` on `thread/start` and the corresponding `item/tool/call` request/response flow are experimental APIs. To enable them, set `initialize.params.capabilities.experimentalApi = true`.

@@ -83,6 +83,12 @@ pub(super) async fn update_thread_metadata(
         history_mode,
     )
     .await?;
+    if patch.name.is_some()
+        && patch.title_source == Some(ThreadTitleSource::Generated)
+        && updated.title_source == Some(ThreadTitleSource::Manual)
+    {
+        return Ok(updated);
+    }
     if paginated
         && requires_rollout_compat
         && let Some(git_info) = patch.git_info.as_ref()
@@ -382,15 +388,20 @@ async fn apply_metadata_update(
                         "thread history mode unavailable before name update: {thread_id}"
                     ),
                 })?;
+                let title_source = patch.title_source.unwrap_or(ThreadTitleSource::Manual);
                 let updated = match history_mode {
                     ThreadHistoryMode::Legacy => {
                         state_db
-                            .update_thread_title(thread_id, name.as_deref().unwrap_or_default())
+                            .update_thread_title_with_source(
+                                thread_id,
+                                name.as_deref().unwrap_or_default(),
+                                title_source,
+                            )
                             .await
                     }
                     ThreadHistoryMode::Paginated => {
                         state_db
-                            .update_thread_name(thread_id, name.as_deref())
+                            .update_thread_name(thread_id, name.as_deref(), title_source)
                             .await
                     }
                 }
@@ -398,6 +409,21 @@ async fn apply_metadata_update(
                     message: format!("failed to set thread name: {err}"),
                 })?;
                 if !updated {
+                    if title_source == ThreadTitleSource::Generated
+                        && state_db
+                            .get_thread(thread_id)
+                            .await
+                            .map_err(|err| ThreadStoreError::Internal {
+                                message: format!(
+                                    "failed to read thread metadata after generated name update for {thread_id}: {err}"
+                                ),
+                            })?
+                            .is_some_and(|metadata| {
+                                metadata.title_source == ThreadTitleSource::Manual
+                            })
+                    {
+                        return Ok(());
+                    }
                     return Err(ThreadStoreError::Internal {
                         message: format!(
                             "thread metadata unavailable before name update: {thread_id}"
@@ -700,6 +726,19 @@ async fn apply_thread_name(
                 message: format!("failed to set thread name: {err}"),
             })?;
         if !updated {
+            if title_source == ThreadTitleSource::Generated
+                && state_db
+                    .get_thread(thread_id)
+                    .await
+                    .map_err(|err| ThreadStoreError::Internal {
+                        message: format!(
+                            "failed to read thread metadata after generated name update for {thread_id}: {err}"
+                        ),
+                    })?
+                    .is_some_and(|metadata| metadata.title_source == ThreadTitleSource::Manual)
+            {
+                return Ok(());
+            }
             return Err(ThreadStoreError::Internal {
                 message: format!("thread metadata unavailable before name update: {thread_id}"),
             });

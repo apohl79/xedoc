@@ -365,7 +365,7 @@ async fn maybe_update_auto_session_name(
         generated_name_chars = generated_name.chars().count(),
         "persisting generated session name"
     );
-    thread_manager
+    let updated = thread_manager
         .update_thread_metadata(
             thread_id,
             ThreadMetadataPatch {
@@ -377,18 +377,35 @@ async fn maybe_update_auto_session_name(
         )
         .await
         .map_err(|err| anyhow::anyhow!("failed to persist generated name: {err}"))?;
+    if updated.title_source != Some(ThreadTitleSource::Generated) {
+        debug!(
+            thread_id = %thread_id,
+            update_kind = update_kind,
+            ?updated.title_source,
+            "skipping generated session name: persistence retained a different title source"
+        );
+        return Ok(());
+    }
+    let Some(persisted_name) = updated.name else {
+        debug!(
+            thread_id = %thread_id,
+            update_kind = update_kind,
+            "skipping generated session name: persisted generated title is missing"
+        );
+        return Ok(());
+    };
 
     outgoing
         .send_server_notification(ServerNotification::ThreadNameUpdated(
             ThreadNameUpdatedNotification {
                 thread_id: thread_id.to_string(),
-                thread_name: Some(generated_name.clone()),
+                thread_name: Some(persisted_name.clone()),
                 source: ThreadNameUpdateSource::Generated,
             },
         ))
         .await;
     session_script_registry
-        .publish_session_title_updated(&session_script_outgoing, thread_id, Some(generated_name))
+        .publish_session_title_updated(&session_script_outgoing, thread_id, Some(persisted_name))
         .await;
     Ok(())
 }

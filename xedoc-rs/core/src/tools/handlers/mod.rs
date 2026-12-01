@@ -66,6 +66,7 @@ pub(crate) use unified_exec::ExecCommandHandlerOptions;
 pub use unified_exec::WriteStdinHandler;
 pub use view_image::ViewImageHandler;
 pub(crate) use wait_for_environment::WaitForEnvironmentHandler;
+pub use xedoc_core_tool_runtime::RenameSessionHandler;
 use xedoc_protocol::models::AdditionalPermissionProfile;
 use xedoc_protocol::protocol::AskForApproval;
 

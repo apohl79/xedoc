@@ -625,10 +625,13 @@ ON CONFLICT(id) DO NOTHING
         title: &str,
         title_source: crate::ThreadTitleSource,
     ) -> anyhow::Result<bool> {
-        let result = sqlx::query("UPDATE threads SET title = ?, title_source = ? WHERE id = ?")
+        let result = sqlx::query(
+            "UPDATE threads SET title = ?, title_source = ? WHERE id = ? AND NOT (title_source = 'manual' AND ? = 'generated')",
+        )
             .bind(title)
             .bind(title_source.as_str())
             .bind(thread_id.to_string())
+            .bind(title_source.as_str())
             .execute(self.pool.as_ref())
             .await?;
         Ok(result.rows_affected() > 0)
@@ -638,10 +641,14 @@ ON CONFLICT(id) DO NOTHING
         &self,
         thread_id: ThreadId,
         name: Option<&str>,
+        title_source: crate::ThreadTitleSource,
     ) -> anyhow::Result<bool> {
-        let result = sqlx::query("UPDATE threads SET name = ? WHERE id = ?")
+        let result = sqlx::query(
+            "UPDATE threads SET name = ? WHERE id = ? AND NOT (title_source = 'manual' AND ? = 'generated')",
+        )
             .bind(name)
             .bind(thread_id.to_string())
+            .bind(title_source.as_str())
             .execute(self.pool.as_ref())
             .await?;
         Ok(result.rows_affected() > 0)
@@ -842,10 +849,12 @@ ON CONFLICT(id) DO UPDATE SET
     cwd = excluded.cwd,
     cli_version = excluded.cli_version,
     title = CASE
+        WHEN threads.title_source = 'manual' AND excluded.title_source = 'generated' THEN threads.title
         WHEN threads.title_source IN ('manual', 'generated') AND excluded.title_source = 'derived' THEN threads.title
         ELSE excluded.title
     END,
     title_source = CASE
+        WHEN threads.title_source = 'manual' AND excluded.title_source = 'generated' THEN threads.title_source
         WHEN threads.title_source IN ('manual', 'generated') AND excluded.title_source = 'derived' THEN threads.title_source
         ELSE excluded.title_source
     END,

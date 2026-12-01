@@ -329,6 +329,7 @@ async fn run_xedoc_tool_session_inner(
                     EventMsg::AgentReasoningRawContent(_)
                     | EventMsg::TurnStarted(_)
                     | EventMsg::ThreadSettingsApplied(_)
+                    | EventMsg::ThreadNameUpdated { .. }
                     | EventMsg::EnvironmentConnected(_)
                     | EventMsg::EnvironmentDisconnected(_)
                     | EventMsg::TokenCount(_)
