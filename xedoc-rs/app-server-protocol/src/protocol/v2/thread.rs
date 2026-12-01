@@ -60,6 +60,9 @@ pub struct ThreadStartParams {
     pub creation_id: Option<String>,
     #[ts(optional = nullable)]
     pub model: Option<String>,
+    /// Whether `model` was explicitly selected rather than supplied as a baseline.
+    #[ts(optional = nullable)]
+    pub model_was_explicitly_selected: Option<bool>,
     #[ts(optional = nullable)]
     pub model_provider: Option<String>,
     /// Allow a provider with an authoritative static model catalog to replace an unavailable
@@ -533,6 +536,9 @@ pub struct ThreadForkParams {
     /// Configuration overrides for the forked thread, if any.
     #[ts(optional = nullable)]
     pub model: Option<String>,
+    /// Whether `model` was explicitly selected rather than supplied as a baseline.
+    #[ts(optional = nullable)]
+    pub model_was_explicitly_selected: Option<bool>,
     #[ts(optional = nullable)]
     pub model_provider: Option<String>,
     #[serde(

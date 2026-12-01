@@ -806,6 +806,7 @@ impl Session {
             xedoc_home: config.xedoc_home.clone(),
             thread_name: None,
             original_config_do_not_use: Arc::clone(&config),
+            model_was_explicitly_selected: config.model_was_explicitly_selected,
             metrics_service_name,
             app_server_client_name: None,
             app_server_client_version: None,

@@ -236,10 +236,17 @@ pub(super) async fn user_input_or_turn_inner(
     {
         Ok((_active_turn_id, turn_context)) => {
             sess.services.session_telemetry.user_prompt(&items);
-            if let Some(script_host) =
-                crate::model_router_script_host::ModelRouterScriptHost::from_config(
-                    turn_context.config.as_ref(),
-                )
+            let model_was_explicitly_selected = sess
+                .state
+                .lock()
+                .await
+                .session_configuration
+                .model_was_explicitly_selected;
+            if !model_was_explicitly_selected
+                && let Some(script_host) =
+                    crate::model_router_script_host::ModelRouterScriptHost::from_config(
+                        turn_context.config.as_ref(),
+                    )
                 && let Some(current_route) =
                     crate::model_router::current_script_route(turn_context.config.as_ref())
             {
@@ -321,7 +328,14 @@ pub(super) async fn user_input_or_turn_inner(
                     final_output_json_schema.clone(),
                 )
                 .await;
-            if !current_context.session_source.is_non_root_agent()
+            let model_was_explicitly_selected = sess
+                .state
+                .lock()
+                .await
+                .session_configuration
+                .model_was_explicitly_selected;
+            if !model_was_explicitly_selected
+                && !current_context.session_source.is_non_root_agent()
                 && let Some(orchestrator_route) =
                     crate::model_router::current_script_route(current_context.config.as_ref())
             {
@@ -337,8 +351,11 @@ pub(super) async fn user_input_or_turn_inner(
                 )
             };
             let mut routing_mode_revision_for_turn = None;
-            if let Some(script_host) =
-                crate::model_router_script_host::ModelRouterScriptHost::from_config(&routing_config)
+            if !model_was_explicitly_selected
+                && let Some(script_host) =
+                    crate::model_router_script_host::ModelRouterScriptHost::from_config(
+                        &routing_config,
+                    )
                 && let Some(baseline_route) =
                     crate::model_router::current_script_route(&routing_config)
             {

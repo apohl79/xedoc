@@ -38,7 +38,11 @@ path?: string | null,
 /**
  * Configuration overrides for the forked thread, if any.
  */
-model?: string | null, modelProvider?: string | null, serviceTier?: string | null | null, cwd?: string | null,
+model?: string | null,
+/**
+ * Whether `model` was explicitly selected rather than supplied as a baseline.
+ */
+modelWasExplicitlySelected?: boolean | null, modelProvider?: string | null, serviceTier?: string | null | null, cwd?: string | null,
 /**
  * Replace the thread's runtime workspace roots. Paths must be absolute.
  */

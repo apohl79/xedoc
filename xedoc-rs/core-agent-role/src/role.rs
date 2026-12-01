@@ -151,6 +151,8 @@ mod reload {
             config_layer_stack,
         )
         .await?;
+        next_config.model_was_explicitly_selected =
+            config.model_was_explicitly_selected || !preserve_current_model;
         if preserve_current_reasoning_effort {
             next_config
                 .model_reasoning_effort
@@ -215,6 +217,9 @@ mod reload {
             model: preserve_current_model
                 .then(|| config.model.clone())
                 .flatten(),
+            model_was_explicitly_selected: Some(
+                config.model_was_explicitly_selected || !preserve_current_model,
+            ),
             model_provider: preserve_current_provider.then(|| config.model_provider_id.clone()),
             service_tier: preserve_current_service_tier.then(|| config.service_tier.clone()),
             xedoc_linux_sandbox_exe: config.xedoc_linux_sandbox_exe.clone(),

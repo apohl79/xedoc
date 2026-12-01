@@ -358,6 +358,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         None // No OSS mode enabled
     };
 
+    let model_was_explicitly_selected = model_cli_arg.is_some();
     // When using `--oss`, let the bootstrapper pick the model based on selected provider
     let model = if let Some(model) = model_cli_arg {
         Some(model)
@@ -372,6 +373,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
 
     let overrides = ConfigOverrides {
         model,
+        model_was_explicitly_selected: Some(model_was_explicitly_selected),
         review_model: None,
         // Default to never ask for approvals in headless mode.
         approval_policy: Some(AskForApproval::Never),
@@ -971,6 +973,7 @@ fn thread_start_params_from_config(config: &Config) -> ThreadStartParams {
     });
     ThreadStartParams {
         model: config.model.clone(),
+        model_was_explicitly_selected: Some(config.model_was_explicitly_selected),
         model_provider: Some(config.model_provider_id.clone()),
         cwd: Some(config.cwd.to_string_lossy().to_string()),
         runtime_workspace_roots: Some(config.workspace_roots.clone()),
@@ -994,8 +997,13 @@ fn thread_resume_params_from_config(config: &Config, thread_id: String) -> Threa
     });
     ThreadResumeParams {
         thread_id,
-        model: config.model.clone(),
-        model_provider: Some(config.model_provider_id.clone()),
+        model: config
+            .model_was_explicitly_selected
+            .then(|| config.model.clone())
+            .flatten(),
+        model_provider: config
+            .model_was_explicitly_selected
+            .then(|| config.model_provider_id.clone()),
         cwd: Some(config.cwd.to_string_lossy().to_string()),
         runtime_workspace_roots: Some(config.workspace_roots.clone()),
         approval_policy: Some(config.permissions.approval_policy.value().into()),

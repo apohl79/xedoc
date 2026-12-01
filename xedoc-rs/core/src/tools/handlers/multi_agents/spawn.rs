@@ -97,8 +97,10 @@ async fn handle_spawn_agent(
         &session,
         turn.as_ref(),
         &mut config,
-        args.model.as_deref(),
-        args.reasoning_effort.clone(),
+        SpawnAgentModelOverrides::RequestedWithDefaults {
+            model: args.model.as_deref(),
+            reasoning_effort: args.reasoning_effort.clone(),
+        },
     )
     .await?;
     if !args.fork_context {

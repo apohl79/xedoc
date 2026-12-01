@@ -248,12 +248,35 @@ pub(crate) async fn apply_requested_spawn_agent_model_overrides(
     session: &Session,
     turn: &TurnContext,
     config: &mut Config,
-    requested_model: Option<&str>,
-    requested_reasoning_effort: Option<ReasoningEffort>,
+    overrides: SpawnAgentModelOverrides<'_>,
 ) -> Result<(), FunctionCallError> {
-    let requested_model = requested_model.or(turn.config.agent_default_subagent_model.as_deref());
-    let requested_reasoning_effort = requested_reasoning_effort
-        .or_else(|| turn.config.agent_default_subagent_reasoning_effort.clone());
+    let (requested_model, requested_reasoning_effort, explicitly_requested_model) = match &overrides
+    {
+        SpawnAgentModelOverrides::Requested {
+            model,
+            reasoning_effort,
+        } => (*model, reasoning_effort.clone(), model.is_some()),
+        SpawnAgentModelOverrides::RequestedWithDefaults {
+            model,
+            reasoning_effort,
+        } => (
+            (*model).or(turn.config.agent_default_subagent_model.as_deref()),
+            reasoning_effort
+                .clone()
+                .or_else(|| turn.config.agent_default_subagent_reasoning_effort.clone()),
+            model.is_some(),
+        ),
+    };
+    if explicitly_requested_model {
+        config.model_was_explicitly_selected = true;
+    }
+    if matches!(
+        &overrides,
+        SpawnAgentModelOverrides::RequestedWithDefaults { model: None, .. }
+    ) && requested_model.is_some()
+    {
+        config.model_was_explicitly_selected = false;
+    }
     if requested_model.is_none() && requested_reasoning_effort.is_none() {
         return Ok(());
     }
@@ -310,6 +333,17 @@ pub(crate) async fn apply_requested_spawn_agent_model_overrides(
                 &reasoning_effort,
             )?;
             config.model_reasoning_effort = Some(reasoning_effort);
+        } else if let Some(reasoning_effort) = config.model_reasoning_effort.as_ref()
+            && matches!(
+                &overrides,
+                SpawnAgentModelOverrides::Requested { model: Some(_), .. }
+            )
+        {
+            validate_spawn_agent_reasoning_effort(
+                selected_model_name,
+                &selected_model_info.supported_reasoning_levels,
+                reasoning_effort,
+            )?;
         } else {
             config.model_reasoning_effort = selected_model_info.default_reasoning_level;
         }
@@ -318,15 +352,35 @@ pub(crate) async fn apply_requested_spawn_agent_model_overrides(
     }
 
     if let Some(reasoning_effort) = requested_reasoning_effort {
+        let model = config
+            .model
+            .as_deref()
+            .unwrap_or(turn.model_info.slug.as_str());
+        let model_info = session
+            .services
+            .models_manager
+            .get_model_info(model, &config.to_models_manager_config())
+            .await;
         validate_spawn_agent_reasoning_effort(
-            &turn.model_info.slug,
-            &turn.model_info.supported_reasoning_levels,
+            model,
+            &model_info.supported_reasoning_levels,
             &reasoning_effort,
         )?;
         config.model_reasoning_effort = Some(reasoning_effort);
     }
 
     Ok(())
+}
+
+pub(crate) enum SpawnAgentModelOverrides<'a> {
+    Requested {
+        model: Option<&'a str>,
+        reasoning_effort: Option<ReasoningEffort>,
+    },
+    RequestedWithDefaults {
+        model: Option<&'a str>,
+        reasoning_effort: Option<ReasoningEffort>,
+    },
 }
 
 pub(crate) async fn apply_spawn_agent_service_tier(

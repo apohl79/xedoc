@@ -148,6 +148,8 @@ pub(crate) struct SessionConfiguration {
 
     // TODO(pakrym): Remove config from here
     pub(super) original_config_do_not_use: Arc<Config>,
+    /// Whether this session was opened with an explicitly requested model.
+    pub(super) model_was_explicitly_selected: bool,
     /// Optional service name tag for session metrics.
     pub(super) metrics_service_name: Option<String>,
     pub(super) app_server_client_name: Option<String>,
@@ -294,6 +296,9 @@ impl SessionConfiguration {
                         )
                 });
         if let Some(collaboration_mode) = updates.collaboration_mode.clone() {
+            if collaboration_mode.model() != self.collaboration_mode.model() {
+                next_configuration.model_was_explicitly_selected = true;
+            }
             next_configuration.collaboration_mode = collaboration_mode;
         }
         if let Some(base_instructions) = updates.base_instructions.clone() {

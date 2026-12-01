@@ -398,6 +398,13 @@
         "null"
       ]
     },
+    "modelWasExplicitlySelected": {
+      "description": "Whether `model` was explicitly selected rather than supplied as a baseline.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
     "multiAgentMode": {
       "anyOf": [
         {

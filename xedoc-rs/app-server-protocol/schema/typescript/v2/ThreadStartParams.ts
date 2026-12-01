@@ -18,7 +18,11 @@ export type ThreadStartParams = {
 /**
  * Durable creation identity. Must be a fresh UUID; also becomes the thread ID.
  */
-creationId?: string | null, model?: string | null, modelProvider?: string | null,
+creationId?: string | null, model?: string | null,
+/**
+ * Whether `model` was explicitly selected rather than supplied as a baseline.
+ */
+modelWasExplicitlySelected?: boolean | null, modelProvider?: string | null,
 /**
  * Allow a provider with an authoritative static model catalog to replace an unavailable
  * requested model with its default.

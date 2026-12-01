@@ -1752,6 +1752,7 @@ fn thread_start_params_from_config(
         .flatten();
     ThreadStartParams {
         model: config.model.clone(),
+        model_was_explicitly_selected: Some(config.model_was_explicitly_selected),
         model_provider: thread_params_mode.model_provider_from_config(config),
         service_tier: service_tier_override_from_config(config),
         cwd: thread_cwd_from_config(config, thread_params_mode, remote_cwd_override),
@@ -1845,6 +1846,7 @@ fn thread_fork_params_from_config(
     ThreadForkParams {
         thread_id: thread_id.to_string(),
         model: config.model.clone(),
+        model_was_explicitly_selected: Some(config.model_was_explicitly_selected),
         model_provider: thread_params_mode.model_provider_from_config(&config),
         service_tier: service_tier_override_from_config(&config),
         cwd: thread_cwd_from_config(&config, thread_params_mode, remote_cwd_override),

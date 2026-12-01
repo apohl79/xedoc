@@ -167,6 +167,7 @@ fn merge_persisted_resume_metadata(
     }
 
     typesafe_overrides.model = persisted_metadata.model.clone();
+    typesafe_overrides.model_was_explicitly_selected = Some(false);
     typesafe_overrides.model_provider = Some(persisted_metadata.model_provider.clone());
     if let Some(model) = persisted_metadata.model.as_deref()
         && let Some(provider_id) = last_routed_turn_provider(thread_history, model)
@@ -272,6 +273,7 @@ fn merge_rollout_resume_metadata(
         model_provider = Some(provider_id);
     }
     typesafe_overrides.model = model;
+    typesafe_overrides.model_was_explicitly_selected = Some(false);
     typesafe_overrides.model_provider = model_provider;
     if let Some(reasoning_effort) = reasoning_effort {
         request_overrides.get_or_insert_with(HashMap::new).insert(
@@ -1096,6 +1098,7 @@ impl ThreadRequestProcessor {
         let ThreadStartParams {
             creation_id,
             model,
+            model_was_explicitly_selected,
             model_provider,
             allow_provider_model_fallback,
             service_tier,
@@ -1150,6 +1153,7 @@ impl ThreadRequestProcessor {
             developer_instructions,
             personality,
         );
+        typesafe_overrides.model_was_explicitly_selected = model_was_explicitly_selected;
         typesafe_overrides.ephemeral = ephemeral;
         let listener_task_context = ListenerTaskContext {
             thread_manager: Arc::clone(&self.thread_manager),
@@ -4213,6 +4217,7 @@ impl ThreadRequestProcessor {
             before_turn_id,
             path,
             model,
+            model_was_explicitly_selected,
             model_provider,
             service_tier,
             cwd,
@@ -4323,6 +4328,7 @@ impl ThreadRequestProcessor {
             developer_instructions,
             /*personality*/ None,
         );
+        typesafe_overrides.model_was_explicitly_selected = model_was_explicitly_selected;
         self.load_and_apply_persisted_resume_metadata(
             &thread_history,
             &mut request_overrides,

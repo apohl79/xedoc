@@ -17662,6 +17662,13 @@
             "null"
           ]
         },
+        "modelWasExplicitlySelected": {
+          "description": "Whether `model` was explicitly selected rather than supplied as a baseline.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "path": {
           "default": null,
           "description": "[UNSTABLE] Specify the rollout path to fork from. If specified, the thread_id param will be ignored.",
@@ -20403,6 +20410,13 @@
         "modelProvider": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "modelWasExplicitlySelected": {
+          "description": "Whether `model` was explicitly selected rather than supplied as a baseline.",
+          "type": [
+            "boolean",
             "null"
           ]
         },

@@ -112,7 +112,15 @@ impl Session {
                 input,
             ));
         }
-        if let Some(script_host) = ModelRouterScriptHost::from_config(turn_context.config.as_ref())
+        let model_was_explicitly_selected = self
+            .state
+            .lock()
+            .await
+            .session_configuration
+            .model_was_explicitly_selected;
+        if !model_was_explicitly_selected
+            && let Some(script_host) =
+                ModelRouterScriptHost::from_config(turn_context.config.as_ref())
             && let Some(baseline_route) =
                 crate::model_router::current_script_route(turn_context.config.as_ref())
         {

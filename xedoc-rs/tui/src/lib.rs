@@ -995,6 +995,7 @@ pub async fn run_main_with_local_daemon_socket(
 
     let overrides = ConfigOverrides {
         model,
+        model_was_explicitly_selected: Some(cli.model.is_some()),
         approval_policy,
         sandbox_mode,
         cwd: cwd_override,

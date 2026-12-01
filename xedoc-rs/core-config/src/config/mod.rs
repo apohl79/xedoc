@@ -614,6 +614,9 @@ pub struct Config {
     /// Optional override of model selection.
     pub model: Option<String>,
 
+    /// Whether the model was explicitly supplied for this invocation.
+    pub model_was_explicitly_selected: bool,
+
     /// Effective model-router controls.
     pub model_router: ModelRouterConfigToml,
 
@@ -2417,6 +2420,8 @@ fn apply_managed_filesystem_constraints(
 #[derive(Default, Debug, Clone)]
 pub struct ConfigOverrides {
     pub model: Option<String>,
+    /// Overrides whether `model` came from an explicit invocation selection.
+    pub model_was_explicitly_selected: Option<bool>,
     pub review_model: Option<String>,
     pub cwd: Option<PathBuf>,
     pub approval_policy: Option<AskForApproval>,
@@ -3069,6 +3074,7 @@ impl Config {
         // Destructure ConfigOverrides fully to ensure all overrides are applied.
         let ConfigOverrides {
             model,
+            model_was_explicitly_selected: explicit_model_selection,
             review_model: override_review_model,
             cwd,
             approval_policy: approval_policy_override,
@@ -3632,6 +3638,9 @@ impl Config {
 
         let forced_login_method = cfg.forced_login_method;
 
+        let model_was_explicitly_selected =
+            explicit_model_selection.is_some_and(|explicit| explicit && model.is_some())
+                || (explicit_model_selection.is_none() && model.is_some());
         let model = model.or(cfg.model);
         let notices = cfg.notice.unwrap_or_default();
         let service_tier = match service_tier_override {
@@ -3834,6 +3843,7 @@ impl Config {
         let otel = otel::resolve_config(cfg.otel.unwrap_or_default(), &mut startup_warnings);
         let config = Self {
             model,
+            model_was_explicitly_selected,
             model_router: if features.enabled(Feature::ModelRouter) {
                 cfg.model_router.clone()
             } else {

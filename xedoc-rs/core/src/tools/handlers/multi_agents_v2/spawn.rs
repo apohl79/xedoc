@@ -81,13 +81,25 @@ async fn handle_spawn_agent(
         &session,
         turn.as_ref(),
         &mut config,
-        args.model.as_deref(),
-        args.reasoning_effort.clone(),
+        SpawnAgentModelOverrides::RequestedWithDefaults {
+            model: args.model.as_deref(),
+            reasoning_effort: args.reasoning_effort.clone(),
+        },
     )
     .await?;
     if !is_full_history_fork {
         apply_spawn_agent_role(&session, &mut config, role_name).await?;
     }
+    apply_requested_spawn_agent_model_overrides(
+        &session,
+        turn.as_ref(),
+        &mut config,
+        SpawnAgentModelOverrides::Requested {
+            model: args.model.as_deref(),
+            reasoning_effort: args.reasoning_effort.clone(),
+        },
+    )
+    .await?;
     apply_spawn_agent_service_tier(
         &session,
         &mut config,
@@ -102,8 +114,10 @@ async fn handle_spawn_agent(
     let mut router_decision_id = None;
     let mut router_event_emitted = false;
     let mut routing_mode_revision_for_spawn = None;
-    if let Some(script_host) =
-        crate::model_router_script_host::ModelRouterScriptHost::from_config(&config)
+    let has_explicit_model = config.model_was_explicitly_selected;
+    if !has_explicit_model
+        && let Some(script_host) =
+            crate::model_router_script_host::ModelRouterScriptHost::from_config(&config)
     {
         let eligible_routes =
             crate::model_router::eligible_script_routes(&config, &session.services.models_manager)
