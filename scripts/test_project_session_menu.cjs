@@ -27,6 +27,11 @@ module.exports = async function verifyProjectSessionMenu(page) {
     await selected("new-session");
     assert.equal(await trigger.getAttribute("aria-expanded"), "true");
     assert.equal(await menu.getByRole("menuitem").count(), 3);
+    assert.deepEqual(await menu.getByRole("menuitem").allTextContents(), [
+      "New session",
+      "Resume session",
+      "New Terminal",
+    ]);
     assert.equal(await page.locator("dialog:modal").count(), 0);
   }
   async function geometry() {
@@ -57,12 +62,10 @@ module.exports = async function verifyProjectSessionMenu(page) {
   await selected("new-session");
   await page.locator("#new-session").hover();
   await page.keyboard.press("ArrowDown");
-  await selected("new-terminal");
-  await page.keyboard.press("ArrowUp");
-  await selected("new-session");
-  await page.locator("#resume-session").hover();
   await selected("resume-session");
   await page.keyboard.press("ArrowUp");
+  await selected("new-session");
+  await page.locator("#new-terminal").hover();
   await selected("new-terminal");
   await page.keyboard.press("Escape");
   await isClosed();
@@ -71,17 +74,17 @@ module.exports = async function verifyProjectSessionMenu(page) {
   await isOpen();
   await selected("new-session");
   await page.keyboard.press("ArrowDown");
-  await selected("new-terminal");
-  await page.keyboard.press("ArrowDown");
   await selected("resume-session");
   await page.keyboard.press("ArrowDown");
-  await selected("new-session");
+  await selected("new-terminal");
   await page.keyboard.press("ArrowUp");
   await selected("resume-session");
+  await page.keyboard.press("ArrowUp");
+  await selected("new-session");
   await page.keyboard.press("Home");
   await selected("new-session");
   await page.keyboard.press("End");
-  await selected("resume-session");
+  await selected("new-terminal");
   await page.keyboard.press("Tab");
   await isClosed();
 
@@ -105,7 +108,7 @@ module.exports = async function verifyProjectSessionMenu(page) {
   await trigger.focus();
   await page.keyboard.press("Space");
   await isOpen();
-  await page.keyboard.press("End");
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.querySelector("#resume-dialog").open);
   await isClosed();
