@@ -3,7 +3,9 @@ import SwiftUI
 @main
 struct XedocApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @StateObject private var notifications = MobileNotifications.shared
     @State private var selectedHost: DiscoveredHost?
+    @State private var sessionRoute: MobileSessionRoute?
     @State private var selectionError: String?
     @State private var changingHost = false
 
@@ -11,10 +13,21 @@ struct XedocApp: App {
         WindowGroup {
             NavigationStack {
                 if let host = selectedHost {
-                    HostScreen(host: host) { changeHost(nil) }
+                    HostScreen(host: host, route: sessionRoute, onRouteHandled: {
+                        succeeded in
+                        if succeeded {
+                            if let sessionRoute { notifications.clearPendingRoute(sessionRoute) }
+                            self.sessionRoute = nil
+                        }
+                    }) { changeHost(nil) }
                 } else {
                     HostSelector { changeHost($0) }
                 }
+            }
+            .onReceive(notifications.$pendingRoute.compactMap { $0 }) { route in
+                sessionRoute = route
+                notifications.clearPendingRoute(route)
+                changeHost(DiscoveredHost(hostname: route.host.host ?? "Host", url: route.host))
             }
             .disabled(changingHost)
             .overlay { if changingHost { ProgressView("Removing old push subscription…").padding().background(.regularMaterial) } }
@@ -124,6 +137,8 @@ private struct HostSelector: View {
 
 private struct HostScreen: View {
     let host: DiscoveredHost
+    let route: MobileSessionRoute?
+    let onRouteHandled: (Bool) -> Void
     let disconnect: () -> Void
     @ObservedObject private var push = PushSubscription.shared
     @Environment(\.scenePhase) private var scenePhase
@@ -132,7 +147,10 @@ private struct HostScreen: View {
     @State private var showCertificateSetup = false
 
     var body: some View {
-        HostWebView(url: host.url, reload: reload, error: $error, disconnect: disconnect)
+        HostWebView(
+            url: host.url, reload: reload, error: $error, route: route,
+            onRouteHandled: onRouteHandled, disconnect: disconnect
+        )
             .task { await MobileNotifications.shared.requestPermission() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await MobileNotifications.shared.requestPermission() } }

@@ -4,12 +4,15 @@ import WebKit
 enum HostLoadError {
     case certificate
     case connection(String)
+    case notificationSession(String)
 
     var message: String {
         switch self {
         case .certificate:
             return "This host’s certificate is not trusted. Set up its verified Xedoc CA, then retry."
         case .connection(let message):
+            return message
+        case .notificationSession(let message):
             return message
         }
     }
@@ -19,6 +22,8 @@ struct HostWebView: UIViewRepresentable {
     let url: URL
     let reload: Int
     @Binding var error: HostLoadError?
+    let route: MobileSessionRoute?
+    let onRouteHandled: (Bool) -> Void
     let disconnect: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -61,6 +66,7 @@ struct HostWebView: UIViewRepresentable {
 
     func updateUIView(_ view: MobileWebView, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.updateRoute(route, in: view)
         if context.coordinator.reload != reload {
             context.coordinator.reload = reload
             view.load(URLRequest(url: url))
@@ -77,6 +83,9 @@ struct HostWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         var parent: HostWebView
         var reload: Int
+        private var pageReady = false
+        private var routeInFlight: MobileSessionRoute?
+        private var handledRoute: MobileSessionRoute?
         private var invalidated = false
         private var lifecycleObservers: [NSObjectProtocol] = []
         private var pendingAuthentication: [(
@@ -87,6 +96,7 @@ struct HostWebView: UIViewRepresentable {
         init(_ parent: HostWebView) {
             self.parent = parent
             reload = parent.reload
+            handledRoute = nil
             super.init()
             for name in [UIApplication.didBecomeActiveNotification, UIApplication.protectedDataDidBecomeAvailableNotification] {
                 lifecycleObservers.append(NotificationCenter.default.addObserver(
@@ -111,6 +121,39 @@ struct HostWebView: UIViewRepresentable {
             let pending = pendingAuthentication
             pendingAuthentication.removeAll()
             for item in pending { item.completion(.cancelAuthenticationChallenge, nil) }
+        }
+
+        func updateRoute(_ route: MobileSessionRoute?, in webView: WKWebView) {
+            if handledRoute != route { handledRoute = nil }
+            if routeInFlight != route { routeInFlight = nil }
+            openPendingRouteIfReady(in: webView)
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            pageReady = false
+        }
+
+        private func openPendingRouteIfReady(in webView: WKWebView) {
+            guard pageReady, let route = parent.route,
+                  routeInFlight == nil, handledRoute != route
+            else { return }
+            routeInFlight = route
+            webView.callAsyncJavaScript(
+                "return await window.xedocOpenSession(route)",
+                arguments: ["route": route.info], in: nil, in: .page
+            ) { [weak self] result in
+                guard let self, self.parent.route == route else { return }
+                self.routeInFlight = nil
+                if case .failure(let error) = result {
+                    self.pageReady = false
+                    self.parent.error = .notificationSession("Could not open the notified session: \(error.localizedDescription)")
+                    self.parent.onRouteHandled(false)
+                } else {
+                    self.handledRoute = route
+                    if case .some(.notificationSession(_)) = self.parent.error { self.parent.error = nil }
+                    self.parent.onRouteHandled(true)
+                }
+            }
         }
 
         func webView(
@@ -163,7 +206,13 @@ struct HostWebView: UIViewRepresentable {
             guard message.frameInfo.isMainFrame else { return }
             switch body["kind"] as? String {
             case "pushReady":
-                if let view = message.webView { PushSubscription.shared.ready(view) }
+                if let view = message.webView {
+                    pageReady = body["ready"] as? Bool ?? true
+                    if pageReady {
+                        PushSubscription.shared.ready(view)
+                        openPendingRouteIfReady(in: view)
+                    }
+                }
             case "disconnect":
                 parent.disconnect()
             default:

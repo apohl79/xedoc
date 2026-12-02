@@ -247,8 +247,10 @@ class HostPush:
                     "sound": "default",
                 },
                 "kind": kind,
+                "username": user["username"],
                 "threadId": thread_id,
                 "workspaceId": workspace_id,
+                "projectName": session["projectName"],
                 "xedocHost": device.get("origin", self.origin),
                 "installationId": device["installationId"],
             }

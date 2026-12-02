@@ -2,7 +2,10 @@
   const send = (body) => window.webkit.messageHandlers.xedocNotifications.postMessage(body);
   const ready = () => {
     const host = document.getElementById("host-view");
-    if (host && !host.hidden && document.visibilityState === "visible") send({ kind: "pushReady" });
+    send({
+      kind: "pushReady",
+      ready: Boolean(host && !host.hidden && document.visibilityState === "visible"),
+    });
   };
   const host = document.getElementById("host-view");
   if (host) new MutationObserver(ready).observe(host, { attributes: true, attributeFilter: ["hidden"] });
