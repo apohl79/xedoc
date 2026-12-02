@@ -8,6 +8,7 @@ use crate::compact::RemoteCompactionHistoryEncryption;
 use crate::compact::ensure_fixed_instructions_fit;
 use crate::responses_metadata::CompactionTurnMetadata;
 use crate::responses_metadata::XedocResponsesRequestKind;
+use crate::responses_retry::wait_for_network_retry;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::turn::built_tools;
@@ -15,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::info;
 use xedoc_protocol::auth::AuthMode;
 use xedoc_protocol::error::Result as XedocResult;
+use xedoc_protocol::error::XedocErr;
 use xedoc_protocol::models::ResponseItem;
 
 pub(super) async fn run_remote_compact_attempt(
@@ -68,24 +70,35 @@ pub(super) async fn run_remote_compact_attempt(
         window_id,
         XedocResponsesRequestKind::Compaction(compaction_metadata),
     );
-    sess.services
-        .model_client
-        .load()
-        .compact_conversation_history(
-            &prompt,
-            &turn_context.model_info,
-            turn_state,
-            CompactConversationRequestSettings {
-                effort: turn_context.reasoning_effort.clone(),
-                summary: turn_context.reasoning_summary,
-                service_tier: if sess.services.auth_manager.auth_mode() == Some(AuthMode::ApiKey) {
-                    None
-                } else {
-                    turn_context.config.service_tier.clone()
+    loop {
+        let result = sess
+            .services
+            .model_client
+            .load()
+            .compact_conversation_history(
+                &prompt,
+                &turn_context.model_info,
+                turn_state.clone(),
+                CompactConversationRequestSettings {
+                    effort: turn_context.reasoning_effort.clone(),
+                    summary: turn_context.reasoning_summary,
+                    service_tier: if sess.services.auth_manager.auth_mode()
+                        == Some(AuthMode::ApiKey)
+                    {
+                        None
+                    } else {
+                        turn_context.config.service_tier.clone()
+                    },
                 },
-            },
-            &turn_context.session_telemetry,
-            &responses_metadata,
-        )
-        .await
+                &turn_context.session_telemetry,
+                &responses_metadata,
+            )
+            .await;
+        match result {
+            Err(err @ XedocErr::NetworkDisconnected(_)) => {
+                wait_for_network_retry(sess, turn_context, err).await;
+            }
+            result => return result,
+        }
+    }
 }

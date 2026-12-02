@@ -8,6 +8,7 @@ use crate::session::TurnInput;
 use crate::session::turn_context::TurnContext;
 use crate::state::TaskKind;
 use tokio_util::sync::CancellationToken;
+use xedoc_async_utils::OrCancelExt;
 use xedoc_features::Feature;
 use xedoc_protocol::error::XedocErr;
 use xedoc_protocol::user_input::UserInput;
@@ -29,7 +30,7 @@ impl SessionTask for CompactTask {
         session: Arc<SessionTaskContext>,
         ctx: Arc<TurnContext>,
         _input: Vec<TurnInput>,
-        _cancellation_token: CancellationToken,
+        cancellation_token: CancellationToken,
     ) -> SessionTaskResult {
         let session = session.clone_session();
         if ctx.config.features.enabled(Feature::TokenBudget) {
@@ -48,14 +49,18 @@ impl SessionTask for CompactTask {
                     "remote_v2",
                     /*manual*/ true,
                 );
-                crate::compact_remote_v2::run_remote_compact_task(session.clone(), ctx).await
+                crate::compact_remote_v2::run_remote_compact_task(session.clone(), ctx)
+                    .or_cancel(&cancellation_token)
+                    .await?
             } else {
                 emit_compact_metric(
                     &session.services.session_telemetry,
                     "remote",
                     /*manual*/ true,
                 );
-                crate::compact_remote::run_remote_compact_task(session.clone(), ctx).await
+                crate::compact_remote::run_remote_compact_task(session.clone(), ctx)
+                    .or_cancel(&cancellation_token)
+                    .await?
             }
         } else {
             emit_compact_metric(

@@ -98,6 +98,8 @@ pub enum XedocErr {
     Timeout,
     #[error("request timed out")]
     RequestTimeout,
+    #[error("network disconnected: {0}")]
+    NetworkDisconnected(String),
     /// Returned by run_command_stream when the child could not be spawned (its stdout/stderr pipes
     /// could not be captured). Analogous to the previous `XedocError::Spawn` variant.
     #[error("spawn failed: child stdout/stderr not captured")]
@@ -206,6 +208,7 @@ impl XedocErr {
             XedocErr::Stream(..)
             | XedocErr::Timeout
             | XedocErr::RequestTimeout
+            | XedocErr::NetworkDisconnected(_)
             | XedocErr::UnexpectedStatus(_)
             | XedocErr::ResponseStreamFailed(_)
             | XedocErr::ConnectionFailed(_)

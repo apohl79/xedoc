@@ -149,7 +149,10 @@ pub(crate) async fn run_turn(
                 .await
         }
     };
-    if let Err(err) = run_pre_sampling_compact(&sess, &turn_context, &mut client_session).await {
+    if let Err(err) = run_pre_sampling_compact(&sess, &turn_context, &mut client_session)
+        .or_cancel(&cancellation_token)
+        .await?
+    {
         if matches!(err, XedocErr::TurnAborted) {
             return Err(err);
         }
@@ -202,7 +205,8 @@ pub(crate) async fn run_turn(
             &mut client_session,
             &cancellation_token,
         )
-        .await?;
+        .or_cancel(&cancellation_token)
+        .await??;
     if context_was_compacted {
         world_state = sess
             .record_context_updates_and_set_reference_context_item(first_step_context.as_ref())
@@ -393,7 +397,8 @@ pub(crate) async fn run_turn(
                         CompactionReason::ContextLimit,
                         CompactionPhase::MidTurn,
                     )
-                    .await
+                    .or_cancel(&cancellation_token)
+                    .await?
                     {
                         if matches!(err, XedocErr::TurnAborted) {
                             return Err(err);
@@ -489,7 +494,8 @@ pub(crate) async fn run_turn(
                     CompactionReason::ContextLimit,
                     CompactionPhase::MidTurn,
                 )
-                .await
+                .or_cancel(&cancellation_token)
+                .await?
                 {
                     if matches!(err, XedocErr::TurnAborted) {
                         return Err(err);
@@ -1178,7 +1184,8 @@ async fn run_sampling_request(
             &turn_context,
             ResponsesStreamRequest::Sampling,
         )
-        .await?;
+        .or_cancel(&cancellation_token)
+        .await??;
     }
 }
 

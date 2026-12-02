@@ -157,7 +157,10 @@ fn failure_kind(error: &TransportError) -> Option<AnthropicAccountFailureKind> {
         TransportError::Timeout | TransportError::Network(_) => {
             Some(AnthropicAccountFailureKind::Network)
         }
-        TransportError::Http { .. } | TransportError::RetryLimit | TransportError::Build(_) => None,
+        TransportError::Http { .. }
+        | TransportError::NetworkDisconnected(_)
+        | TransportError::RetryLimit
+        | TransportError::Build(_) => None,
     }
 }
 

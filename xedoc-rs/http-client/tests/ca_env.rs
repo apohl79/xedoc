@@ -38,6 +38,46 @@ use std::time::Instant;
 use tempfile::TempDir;
 use xedoc_utils_cargo_bin::cargo_bin;
 
+#[test]
+fn network_disconnect_classification_uses_io_error_kinds() {
+    let disconnect_kinds = [
+        io::ErrorKind::AddrNotAvailable,
+        io::ErrorKind::BrokenPipe,
+        io::ErrorKind::ConnectionAborted,
+        io::ErrorKind::ConnectionReset,
+        io::ErrorKind::HostUnreachable,
+        io::ErrorKind::NetworkUnreachable,
+        io::ErrorKind::NotConnected,
+        io::ErrorKind::UnexpectedEof,
+    ];
+
+    for kind in disconnect_kinds {
+        assert!(
+            xedoc_http_client::is_network_disconnect(&io::Error::from(kind)),
+            "{kind:?} should be treated as a network disconnect"
+        );
+    }
+
+    assert!(
+        !xedoc_http_client::is_network_disconnect(&io::Error::from(io::ErrorKind::InvalidData)),
+        "invalid data should not be treated as a network disconnect"
+    );
+    assert!(
+        !xedoc_http_client::is_network_disconnect(&io::Error::from(
+            io::ErrorKind::ConnectionRefused
+        )),
+        "connection refused should not be treated as a network disconnect"
+    );
+    let temporary_dns = io::Error::other(
+        "failed to lookup address information: Temporary failure in name resolution",
+    );
+    let unknown_host = io::Error::other(
+        "failed to lookup address information: nodename nor servname provided, or not known",
+    );
+    assert!(xedoc_http_client::is_network_disconnect(&temporary_dns));
+    assert!(!xedoc_http_client::is_network_disconnect(&unknown_host));
+}
+
 const XEDOC_CA_CERT_ENV: &str = "XEDOC_CA_CERTIFICATE";
 const PROBE_PROXY_ENV: &str = "XEDOC_CUSTOM_CA_PROBE_PROXY";
 const PROBE_TLS13_ENV: &str = "XEDOC_CUSTOM_CA_PROBE_TLS13";

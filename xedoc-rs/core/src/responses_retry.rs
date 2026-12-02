@@ -28,6 +28,11 @@ pub(crate) async fn handle_retryable_response_stream_error(
     turn_context: &TurnContext,
     request: ResponsesStreamRequest,
 ) -> Result<(), XedocErr> {
+    if matches!(err, XedocErr::NetworkDisconnected(_)) {
+        wait_for_network_retry(sess, turn_context, err).await;
+        return Ok(());
+    }
+
     if *retries >= max_retries
         && client_session.try_switch_fallback_transport(
             &turn_context.session_telemetry,
@@ -80,6 +85,20 @@ pub(crate) async fn handle_retryable_response_stream_error(
     }
 
     Err(err)
+}
+
+pub(crate) async fn wait_for_network_retry(
+    sess: &Session,
+    turn_context: &TurnContext,
+    err: XedocErr,
+) {
+    sess.notify_stream_error(
+        turn_context,
+        "Network disconnected. Retrying in 60 seconds...".to_string(),
+        err,
+    )
+    .await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
 }
 
 fn log_retry(

@@ -12,6 +12,8 @@ pub enum ApiError {
     Api { status: StatusCode, message: String },
     #[error("stream error: {0}")]
     Stream(String),
+    #[error("network disconnected: {0}")]
+    NetworkDisconnected(String),
     #[error("context window exceeded")]
     ContextWindowExceeded,
     #[error("quota exceeded")]

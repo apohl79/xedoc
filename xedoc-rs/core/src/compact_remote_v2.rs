@@ -20,6 +20,7 @@ use crate::responses_metadata::CompactionTurnMetadata;
 use crate::responses_metadata::XedocResponsesMetadata;
 use crate::responses_retry::ResponsesStreamRequest;
 use crate::responses_retry::handle_retryable_response_stream_error;
+use crate::responses_retry::wait_for_network_retry;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
@@ -319,6 +320,9 @@ async fn run_remote_compaction_request_v2(
 
         match result {
             Ok(compaction_output) => return Ok(compaction_output),
+            Err(err @ XedocErr::NetworkDisconnected(_)) => {
+                wait_for_network_retry(sess, turn_context, err).await;
+            }
             Err(err) if !err.is_retryable() && !matches!(err, XedocErr::ServerOverloaded) => {
                 return Err(err);
             }

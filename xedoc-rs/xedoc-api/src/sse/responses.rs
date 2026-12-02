@@ -21,6 +21,7 @@ use tracing::debug;
 use tracing::trace;
 use xedoc_client::ByteStream;
 use xedoc_client::StreamResponse;
+use xedoc_client::TransportError;
 use xedoc_protocol::models::ResponseItem;
 use xedoc_protocol::protocol::ModelVerification;
 use xedoc_protocol::protocol::TokenUsage;
@@ -516,7 +517,13 @@ async fn process_sse_with_treatment(
             Ok(Some(Ok(sse))) => sse,
             Ok(Some(Err(e))) => {
                 debug!("SSE Error: {e:#}");
-                let _ = tx_event.send(Err(ApiError::Stream(e.to_string()))).await;
+                let error = match e {
+                    eventsource_stream::EventStreamError::Transport(
+                        TransportError::NetworkDisconnected(message),
+                    ) => ApiError::NetworkDisconnected(message),
+                    other => ApiError::Stream(other.to_string()),
+                };
+                let _ = tx_event.send(Err(error)).await;
                 return;
             }
             Ok(None) => {

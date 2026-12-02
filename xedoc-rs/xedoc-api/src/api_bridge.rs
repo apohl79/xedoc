@@ -20,6 +20,7 @@ pub fn map_api_error(err: ApiError) -> XedocErr {
         ApiError::ContextWindowExceeded => XedocErr::ContextWindowExceeded,
         ApiError::QuotaExceeded => XedocErr::QuotaExceeded,
         ApiError::UsageNotIncluded => XedocErr::UsageNotIncluded,
+        ApiError::NetworkDisconnected(message) => XedocErr::NetworkDisconnected(message),
         ApiError::Retryable { message, delay } => XedocErr::Stream(message, delay),
         ApiError::Stream(msg) => XedocErr::Stream(msg, None),
         ApiError::ServerOverloaded => XedocErr::ServerOverloaded,
@@ -144,6 +145,7 @@ pub fn map_api_error(err: ApiError) -> XedocErr {
                 request_id: None,
             }),
             TransportError::Timeout => XedocErr::RequestTimeout,
+            TransportError::NetworkDisconnected(message) => XedocErr::NetworkDisconnected(message),
             TransportError::Network(msg) | TransportError::Build(msg) => {
                 XedocErr::Stream(msg, None)
             }

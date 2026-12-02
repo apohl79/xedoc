@@ -116,7 +116,10 @@ pub async fn start_streaming_sse_server(
                             return;
                         }
 
-                        if method == "POST" && path == "/v1/responses" {
+                        if method == "POST"
+                            && matches!(path, "/v1/responses" | "/v1/responses/compact")
+                        {
+                            let compact_response = path == "/v1/responses/compact";
                             let body = match read_request_body(&mut stream, &request, body_prefix)
                                 .await
                             {
@@ -133,7 +136,15 @@ pub async fn start_streaming_sse_server(
                                 return;
                             };
 
-                            if write_sse_headers(&mut stream).await.is_err() {
+                            let content_type = if compact_response {
+                                "application/json"
+                            } else {
+                                "text/event-stream"
+                            };
+                            if write_chunked_headers(&mut stream, content_type)
+                                .await
+                                .is_err()
+                            {
                                 return;
                             }
 
@@ -142,12 +153,13 @@ pub async fn start_streaming_sse_server(
                                     && gate.await.is_err() {
                                         return;
                                     }
-                                if stream.write_all(chunk.body.as_bytes()).await.is_err() {
+                                if write_chunk(&mut stream, &chunk.body).await.is_err() {
                                     return;
                                 }
-                                let _ = stream.flush().await;
                             }
 
+                            let _ = stream.write_all(b"0\r\n\r\n").await;
+                            let _ = stream.flush().await;
                             let _ = completion.send(unix_ms_now());
                             let _ = stream.shutdown().await;
                             return;
@@ -254,9 +266,23 @@ async fn read_request_body(
     Ok(body_prefix)
 }
 
-async fn write_sse_headers(stream: &mut tokio::net::TcpStream) -> std::io::Result<()> {
-    let headers = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n\r\n";
+async fn write_chunked_headers(
+    stream: &mut tokio::net::TcpStream,
+    content_type: &str,
+) -> std::io::Result<()> {
+    let headers = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ntransfer-encoding: chunked\r\ncache-control: no-cache\r\nconnection: close\r\n\r\n"
+    );
     stream.write_all(headers.as_bytes()).await
+}
+
+async fn write_chunk(stream: &mut tokio::net::TcpStream, body: &str) -> std::io::Result<()> {
+    stream
+        .write_all(format!("{:X}\r\n", body.len()).as_bytes())
+        .await?;
+    stream.write_all(body.as_bytes()).await?;
+    stream.write_all(b"\r\n").await?;
+    stream.flush().await
 }
 
 async fn write_http_response(

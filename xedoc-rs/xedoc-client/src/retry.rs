@@ -30,6 +30,7 @@ impl RetryOn {
                     || (self.retry_5xx && status.is_server_error())
             }
             TransportError::Timeout | TransportError::Network(_) => self.retry_transport,
+            TransportError::NetworkDisconnected(_) => false,
             _ => false,
         }
     }

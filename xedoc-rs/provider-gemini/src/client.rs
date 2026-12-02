@@ -134,6 +134,7 @@ fn transport_error_status(error: &TransportError) -> Option<http::StatusCode> {
         TransportError::RetryLimit
         | TransportError::Timeout
         | TransportError::Network(_)
+        | TransportError::NetworkDisconnected(_)
         | TransportError::Build(_) => None,
     }
 }

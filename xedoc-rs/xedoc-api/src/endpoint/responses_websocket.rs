@@ -43,6 +43,7 @@ use tungstenite::extensions::compression::deflate::DeflateConfig;
 use tungstenite::protocol::WebSocketConfig;
 use url::Url;
 use xedoc_client::TransportError;
+use xedoc_client::is_network_disconnect;
 use xedoc_http_client::HttpClientFactory;
 use xedoc_websocket_client::WebSocketConnection;
 use xedoc_websocket_client::WebSocketConnector;
@@ -575,10 +576,25 @@ fn map_ws_error(err: WsError, url: &Url) -> ApiError {
             })
         }
         WsError::ConnectionClosed | WsError::AlreadyClosed => {
-            ApiError::Stream("websocket closed".to_string())
+            ApiError::NetworkDisconnected("websocket closed".to_string())
+        }
+        WsError::Io(err) if is_network_disconnect(&err) => {
+            ApiError::NetworkDisconnected(err.to_string())
         }
         WsError::Io(err) => ApiError::Transport(TransportError::Network(err.to_string())),
         other => ApiError::Transport(TransportError::Network(other.to_string())),
+    }
+}
+
+fn map_ws_stream_error(err: WsError) -> ApiError {
+    match err {
+        WsError::ConnectionClosed | WsError::AlreadyClosed => {
+            ApiError::NetworkDisconnected("websocket closed".to_string())
+        }
+        WsError::Io(err) if is_network_disconnect(&err) => {
+            ApiError::NetworkDisconnected(err.to_string())
+        }
+        other => ApiError::Stream(other.to_string()),
     }
 }
 
@@ -700,10 +716,10 @@ async fn run_websocket_response_stream(
         let message = match response {
             Ok(Some(Ok(msg))) => msg,
             Ok(Some(Err(err))) => {
-                return Err(ApiError::Stream(err.to_string()));
+                return Err(map_ws_stream_error(err));
             }
             Ok(None) => {
-                return Err(ApiError::Stream(
+                return Err(ApiError::NetworkDisconnected(
                     "stream closed before response.completed".into(),
                 ));
             }
@@ -873,9 +889,7 @@ async fn send_websocket_request(
     )
     .await
     .map_err(|_| ApiError::Stream("idle timeout sending websocket request".into()))
-    .and_then(|result| {
-        result.map_err(|err| ApiError::Stream(format!("failed to send websocket request: {err}")))
-    });
+    .and_then(|result| result.map_err(map_ws_stream_error));
 
     if let Some(t) = telemetry.as_ref() {
         t.on_ws_request(

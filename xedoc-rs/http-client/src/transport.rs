@@ -1,6 +1,7 @@
 use crate::default_client::HttpClient;
 use crate::default_client::RequestBuilder;
 use crate::error::TransportError;
+use crate::error::is_network_disconnect;
 use crate::request::Request;
 use crate::request::RequestBody;
 use crate::request::Response;
@@ -76,6 +77,8 @@ impl ReqwestTransport {
     fn map_error(err: reqwest::Error) -> TransportError {
         if err.is_timeout() {
             TransportError::Timeout
+        } else if is_network_disconnect(&err) {
+            TransportError::NetworkDisconnected(err.to_string())
         } else {
             TransportError::Network(err.to_string())
         }
