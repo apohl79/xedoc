@@ -9,6 +9,9 @@
       display: flex; gap: 4px;
       padding-bottom: env(safe-area-inset-bottom);
     }
+    .ios-phone .mobile-terminal-keys button {
+      min-height: 52px; font-size: 16px;
+    }
     .mobile-terminal-keys button {
       flex: 1; min-width: 0; min-height: 44px; padding: 4px;
       font: inherit; font-size: 14px; color: inherit;

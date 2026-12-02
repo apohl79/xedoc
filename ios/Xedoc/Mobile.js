@@ -52,8 +52,34 @@
         position: static !important; inset: auto !important;
         flex-shrink: 0; min-height: 44px; font-size: 11px; box-shadow: none;
       }
+      .ios-phone #input { min-height: 44px; }
+      .ios-phone #attach, .ios-phone #voice, .ios-phone #send {
+        width: 44px; height: 44px; min-height: 44px; font-size: 22px;
+      }
+      .ios-phone #settings { gap: 2px; }
+      .ios-phone #settings button {
+        box-sizing: border-box; width: 38px; min-width: 38px; max-width: 38px;
+        height: 44px; min-height: 44px; padding: 4px; justify-content: center;
+        font-size: 0;
+      }
+      .ios-phone #router .router-mode, .ios-phone #routerTable .router-table {
+        display: none;
+      }
+      .ios-phone #settings .router-icon { width: 18px; height: 18px; }
+      .ios-phone #model::before, .ios-phone #effort::before {
+        font-size: 19px; line-height: 1;
+      }
+      .ios-phone #model::before { content: "◉"; }
+      .ios-phone #effort::before { content: "↗"; }
     `);
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, scrollingStyle];
+    if (document.documentElement.classList.contains("ios-phone")) {
+      document.getElementById("model")?.setAttribute("aria-label", "Change model");
+      document.getElementById("model")?.setAttribute("title", "Change model");
+      document.getElementById("effort")?.setAttribute("aria-label", "Change reasoning effort");
+      document.getElementById("effort")?.setAttribute("title", "Change reasoning effort");
+      document.getElementById("router")?.setAttribute("aria-label", "Change router mode");
+    }
     const quote = document.getElementById("quote-selection");
     const attach = document.querySelector(".entry-footer #attach");
     if (quote && attach) attach.after(quote);

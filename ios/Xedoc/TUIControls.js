@@ -7,7 +7,8 @@
   bar.id = "mobile-tui-controls";
   bar.setAttribute("role", "group");
   bar.setAttribute("aria-label", "TUI navigation");
-  bar.style.cssText = "display:flex;gap:4px;padding:6px 0;border-top:1px solid var(--border)";
+  const phone = document.documentElement.classList.contains("ios-phone");
+  bar.style.cssText = `display:flex;gap:${phone ? 6 : 4}px;padding:6px 0;border-top:1px solid var(--border)`;
   live.style.maxHeight = "max(40px, calc(100dvh - 124px))";
   const input = document.createElement("textarea");
   input.style.cssText = "position:fixed;bottom:0;left:0;width:1px;height:1px;opacity:.01;font-size:16px";
@@ -23,7 +24,8 @@
   ]) {
     const button = document.createElement("button");
     button.type = "button";
-    button.style.cssText = "flex:1;min-width:40px;min-height:44px;background:var(--bg-prompt);font-size:16px";
+    button.style.cssText = `flex:1;min-width:${phone ? 0 : 40}px;min-height:${phone ? 52 : 44}px;`
+      + `background:var(--bg-prompt);font-size:${phone ? 20 : 16}px;touch-action:manipulation`;
     button.setAttribute("aria-label", `TUI ${label}`);
     button.textContent = { ArrowLeft: "←", ArrowUp: "↑", ArrowDown: "↓", ArrowRight: "→",
       Escape: "Esc" }[value] || (value || "ABC");

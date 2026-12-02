@@ -26,6 +26,13 @@ struct HostWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> MobileWebView {
         let configuration = WKWebViewConfiguration()
         if let store = HostDevicePairing.dataStore(for: url) { configuration.websiteDataStore = store }
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: "document.documentElement.classList.add('ios-phone');",
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            ))
+        }
         configuration.userContentController.add(context.coordinator, name: "xedocNotifications")
         configuration.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "xedocWebsite")
         do {
