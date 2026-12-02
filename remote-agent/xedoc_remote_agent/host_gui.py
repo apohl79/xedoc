@@ -445,6 +445,25 @@ class HostHandler(BaseHTTPRequestHandler):
                 if not pairing.allowed(certificate):
                     self.reply(403, {"error": "Paired device certificate required"})
                     return
+                if local_token is None:
+                    from .ipc import LocalIpcClient
+
+                    try:
+                        result = LocalIpcClient(
+                            xedoc_home=self.server.workspaces.home,
+                            max_message_bytes=64 * 1024,
+                            max_result_bytes=64 * 1024,
+                        ).call(
+                            "device/peer/authorize",
+                            {"certificate": base64.b64encode(certificate).decode()},
+                        )
+                    except Exception as error:
+                        raise BrokerError.unavailable(
+                            "Paired host authorization could not be checked"
+                        ) from error
+                    if result.get("authorized") is not True:
+                        self.reply(403, {"error": "Paired host is not authorized"})
+                        return
             elif local_token is None and not enrollment and not ca_enrollment and not agent_request:
                 self.reply(403, {"error": "Use paired HTTPS or this computer's local access"})
                 return

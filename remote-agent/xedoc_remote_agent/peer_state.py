@@ -183,6 +183,7 @@ class ReadAdmission:
     scope: str
     grant_revision: int
     grants: tuple[Grant, ...]
+    device_bound: bool = False
     pairing_scope: dict | None = None
     workspaces: object = None
 
@@ -211,6 +212,7 @@ class PeerState:
             raise BrokerError.invalid_request()
         self.audit_retention_days = audit_retention_days
         self.pairing_scope_loader = lambda host_id: None
+        self.pairing_device_bound = lambda host_id: False
         self.pairing_workspaces = None
         self.database_path = self.directory / STATE_NAME
         self.key_path = self.directory / IDENTITY_KEY_NAME
@@ -939,11 +941,13 @@ class PeerState:
         if scope not in _READ_SCOPES:
             raise BrokerError.unauthorized()
         with self._lock, self._transaction() as connection:
+            device_bound = self.pairing_device_bound(peer_host_id)
             relationship, grants = _active_grants(
                 connection,
                 peer_host_id=peer_host_id,
                 certificate_fingerprint=certificate_fingerprint,
                 scope=scope,
+                device_bound=device_bound,
             )
             return ReadAdmission(
                 peer_host_id=peer_host_id,
@@ -951,6 +955,7 @@ class PeerState:
                 scope=scope,
                 grant_revision=relationship.grant_revision,
                 grants=grants,
+                device_bound=device_bound,
                 pairing_scope=self.pairing_scope_loader(peer_host_id),
                 workspaces=self.pairing_workspaces,
             )
@@ -968,11 +973,13 @@ class PeerState:
         if scope not in _WRITE_SCOPES:
             raise BrokerError.unauthorized()
         with self._lock, self._transaction() as connection:
+            device_bound = self.pairing_device_bound(peer_host_id)
             relationship, grants = _active_grants(
                 connection,
                 peer_host_id=peer_host_id,
                 certificate_fingerprint=certificate_fingerprint,
                 scope=scope,
+                device_bound=device_bound,
             )
             return ReadAdmission(
                 peer_host_id=peer_host_id,
@@ -980,6 +987,7 @@ class PeerState:
                 scope=scope,
                 grant_revision=relationship.grant_revision,
                 grants=grants,
+                device_bound=device_bound,
                 pairing_scope=self.pairing_scope_loader(peer_host_id),
                 workspaces=self.pairing_workspaces,
             )
@@ -1011,14 +1019,17 @@ class PeerState:
         if not isinstance(admission, ReadAdmission):
             raise BrokerError.invalid_request()
         with self._lock, self._transaction() as connection:
+            device_bound = self.pairing_device_bound(admission.peer_host_id)
             relationship, grants = _active_grants(
                 connection,
                 peer_host_id=admission.peer_host_id,
                 certificate_fingerprint=admission.certificate_fingerprint,
                 scope=admission.scope,
+                device_bound=device_bound,
             )
             if (
-                relationship.grant_revision != admission.grant_revision
+                device_bound != admission.device_bound
+                or relationship.grant_revision != admission.grant_revision
                 or grants != admission.grants
                 or self.pairing_scope_loader(admission.peer_host_id) != admission.pairing_scope
             ):
@@ -1041,14 +1052,17 @@ class PeerState:
         if not isinstance(admission, ReadAdmission):
             raise BrokerError.invalid_request()
         with self._lock, self._transaction() as connection:
+            device_bound = self.pairing_device_bound(admission.peer_host_id)
             relationship, grants = _active_grants(
                 connection,
                 peer_host_id=admission.peer_host_id,
                 certificate_fingerprint=admission.certificate_fingerprint,
                 scope=admission.scope,
+                device_bound=device_bound,
             )
             if (
-                relationship.grant_revision != admission.grant_revision
+                device_bound != admission.device_bound
+                or relationship.grant_revision != admission.grant_revision
                 or grants != admission.grants
                 or self.pairing_scope_loader(admission.peer_host_id) != admission.pairing_scope
             ):
@@ -1335,7 +1349,39 @@ class PeerState:
             with self._transaction() as connection:
                 self._migrate_state(connection)
                 self._backfill_credential_bindings(connection)
+                self._migrate_pairing_grants(connection)
         _secure_sqlite_files(self.database_path)
+
+    def _migrate_pairing_grants(self, connection: sqlite3.Connection) -> None:
+        rows = connection.execute(
+            """
+            SELECT peer_host_id FROM relationships AS r
+            WHERE status = 'paired' AND grant_revision = 0
+              AND NOT EXISTS (
+                  SELECT 1 FROM grants WHERE peer_host_id = r.peer_host_id
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM credential_tombstones WHERE fingerprint = r.fingerprint
+              )
+            """
+        ).fetchall()
+        for (peer_host_id,) in rows:
+            _initialize_pairing_grants(connection, peer_host_id)
+            connection.execute(
+                "UPDATE relationships SET grant_revision = 1, updated_at = ? WHERE peer_host_id = ?",
+                (_now(), peer_host_id),
+            )
+            self._audit(
+                connection,
+                actor_host_id=None,
+                peer_host_id=peer_host_id,
+                action="grant.migrated",
+                scope=None,
+                result="ok",
+                reason="legacyPairing",
+            )
+        if rows:
+            self._prune_audit(connection)
 
     def _persist_audit_retention(self) -> None:
         with self._lock, self._transaction() as connection:
@@ -2244,6 +2290,7 @@ def _active_grants(
     peer_host_id: str,
     certificate_fingerprint: str,
     scope: str,
+    device_bound: bool,
 ) -> tuple[Relationship, tuple[Grant, ...]]:
     if scope not in _GRANT_SCOPES:
         raise BrokerError.unauthorized()
@@ -2267,6 +2314,9 @@ def _active_grants(
         if not isinstance(tombstone[0], str):
             raise BrokerError.internal()
         raise BrokerError.unauthorized()
+    if device_bound:
+        # The device scope is checked by GrantPolicy and reloaded on admission.
+        return relationship, (Grant(scope, None, None, None),)
     rows = connection.execute(
         """
         SELECT scope, workspace_id, thread_id, expires_at

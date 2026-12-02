@@ -106,7 +106,7 @@
     },
     {
       "name": "remote_host_grants_list",
-      "description": "List grants for a host using the local broker.",
+      "description": "List grants for an agent-only host using the local broker. Device-paired hosts use their device pairing scope instead.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -124,7 +124,7 @@
     },
     {
       "name": "remote_host_grant_set",
-      "description": "Set a host grant using the local broker. sessionWrite and cancellation grants require an expiry.",
+      "description": "Set a grant for an agent-only host using the local broker. Device-paired hosts use their device pairing scope instead. sessionWrite and cancellation grants require an expiry.",
       "inputSchema": {
         "type": "object",
         "properties": {

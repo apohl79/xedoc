@@ -809,6 +809,8 @@ class PeerService:
     def grants_list(self, params: Mapping[str, Any]) -> dict[str, object]:
         _exact_fields(params, {"hostId"}, {"hostId"})
         peer_host_id = _identifier(params["hostId"])
+        if self.state.pairing_device_bound(peer_host_id):
+            raise BrokerError.conflict("Device pairing scope controls access for this host")
         relationship = self.state.relationship(peer_host_id)
         if relationship is None:
             raise BrokerError.not_found()
@@ -827,6 +829,8 @@ class PeerService:
             {"hostId", "scopes"},
         )
         peer_host_id = _identifier(params["hostId"])
+        if self.state.pairing_device_bound(peer_host_id):
+            raise BrokerError.conflict("Device pairing scope controls access for this host")
         self._paired_relationship(peer_host_id)
         scopes = params["scopes"]
         if (

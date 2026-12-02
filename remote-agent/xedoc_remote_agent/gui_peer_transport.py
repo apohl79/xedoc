@@ -69,6 +69,9 @@ class GuiPeerTransport:
         self._lock = threading.RLock()
         if service is not None:
             service.state.pairing_scope_loader = self.pairing_scope
+            service.state.pairing_device_bound = lambda host_id: (
+                "boundDevice" in self._records().get(host_id, {})
+            )
             service.state.pairing_workspaces = service.catalog.workspaces
 
     def _records(self):
@@ -158,6 +161,19 @@ class GuiPeerTransport:
         if record is None or "boundDevice" not in record:
             return True
         return HostDevicePairing(self.home).allowed(_der(record["boundDevice"]))
+
+    def authorize_device(self, certificate):
+        fingerprint = hashlib.sha256(certificate).hexdigest()
+        records = self._records()
+        host_ids = [
+            host_id for host_id, record in records.items()
+            if fingerprint in _device_fingerprints(record)
+        ]
+        return all(
+            (relationship := self.service.state.relationship(host_id)) is not None
+            and relationship.status == "paired"
+            for host_id in host_ids
+        )
 
     def pairing_scope(self, host_id):
         record = self._records().get(host_id)
