@@ -98,11 +98,17 @@ class HostConnection {
     this.closed = false;
 
     const hostSession = session.fromPartition(this.partition);
+    let pairedHostname;
+    try {
+      pairedHostname = !isLocalHost && pairing.stored(url)?.hostname;
+    } catch {
+      pairedHostname = null;
+    }
     // The host page must be the window's own contents: only those receive the titlebar-area geometry
     // of the window controls overlay. Website panels and the error overlay are child views above it.
     this.window = new BrowserWindow({
       width: 1200, height: 800, minWidth: 720, minHeight: 480, show: false,
-      title: isLocalHost ? "local" : windowTitle(url), backgroundColor: background,
+      title: isLocalHost ? "local" : windowTitle(url, pairedHostname), backgroundColor: background,
       titleBarStyle: "hidden",
       titleBarOverlay: { color: background, symbolColor: "#a0b3c5", height: 30 },
       webPreferences: {
@@ -677,8 +683,9 @@ class HostConnection {
   }
 }
 
-function windowTitle(url) {
+function windowTitle(url, pairedHostname) {
   const parsed = new URL(url);
+  if (pairedHostname) return displayHostName(pairedHostname);
   const hostname = displayHostName(parsed.hostname);
   return parsed.port ? `${hostname}:${parsed.port}` : hostname || "Xedoc";
 }
