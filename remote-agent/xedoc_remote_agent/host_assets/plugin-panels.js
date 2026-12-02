@@ -19,6 +19,21 @@ window.XedocPluginPanels = class {
     this.frames = document.getElementById("plugin-panel-frames");
     this.divider = document.getElementById("plugin-panel-divider");
     this.newBrowserTab = document.getElementById("new-browser-tab");
+    this.findRequestId = 0;
+    this.findBar = this.createFindBar();
+    document.addEventListener("keydown", (event) => {
+      const platform = navigator.userAgentData?.platform || navigator.platform || "";
+      const isMac = platform.toLowerCase().includes("mac");
+      const findModifier = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (findModifier && !event.altKey && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        event.stopPropagation();
+        this.openFind();
+      } else if (event.key === "Escape" && !this.findBar.hidden) {
+        event.preventDefault();
+        this.closeFind();
+      }
+    }, true);
     this.newBrowserTab.addEventListener("click", () => this.run(() => {
       document.getElementById("session-menu").hidePopover();
       this.openEmptyWebsite();
@@ -47,6 +62,12 @@ window.XedocPluginPanels = class {
       entry.error.hidden = !state.error;
       entry.loading = state.loading === true;
       this.render();
+    };
+    window.xedocOpenFind = (panelId = null) => this.openFind(panelId);
+    window.xedocPanelFindResult = (result, panelId, requestId) => {
+      if (!this.findBar || this.findBar.hidden || panelId !== this.findPanelId
+          || requestId !== this.findRequestId) return;
+      this.findCount.textContent = result.matches ? `${result.activeMatchOrdinal}/${result.matches}` : "0/0";
     };
     const syncOverlay = () => this.layoutWebsite();
     new MutationObserver(syncOverlay).observe(document.body, {
@@ -106,6 +127,107 @@ window.XedocPluginPanels = class {
       }
     });
     setInterval(() => this.refresh(), 2000);
+  }
+
+  createFindBar() {
+    const bar = document.createElement("form");
+    bar.className = "panel-find";
+    bar.hidden = true;
+    bar.setAttribute("role", "search");
+    const input = document.createElement("input");
+    input.type = "search";
+    input.setAttribute("aria-label", "Find in panel");
+    input.autocomplete = "off";
+    const count = document.createElement("span");
+    count.className = "panel-find-count";
+    count.setAttribute("aria-live", "polite");
+    const button = (label, text, action) => {
+      const control = document.createElement("button");
+      control.type = "button";
+      control.title = label;
+      control.setAttribute("aria-label", label);
+      control.textContent = text;
+      control.addEventListener("click", action);
+      return control;
+    };
+    const close = button("Close search", "×", () => this.closeFind());
+    const next = button("Next match", "⌄", () => this.stepFind(1));
+    const previous = button("Previous match", "⌃", () => this.stepFind(-1));
+    bar.append(input, count, previous, next, close);
+    bar.addEventListener("submit", (event) => {
+      event.preventDefault();
+      this.stepFind(1);
+    });
+    input.addEventListener("input", () => this.searchPanel());
+    document.getElementById("plugin-panels").append(bar);
+    this.findInput = input;
+    this.findCount = count;
+    this.findBar = bar;
+    return bar;
+  }
+
+  openFind(panelId = null) {
+    const activeId = panelId || this.selected.get(this.key);
+    const entry = this.entries.get(activeId);
+    if (!entry || entry.key !== this.key) return;
+    if (this.findPanelId && this.findPanelId !== activeId) this.clearFindPanel(this.findPanelId);
+    this.findPanelId = activeId;
+    this.findBar.hidden = false;
+    this.findInput.value = "";
+    this.findCount.textContent = "";
+    this.findInput.focus();
+    this.searchPanel();
+  }
+
+  searchPanel() {
+    if (!this.findPanelId) return;
+    const entry = this.entries.get(this.findPanelId);
+    if (!entry) return;
+    const requestId = ++this.findRequestId;
+    if (entry?.website) {
+      this.websiteCommand("find", { id: entry.panelId, query: this.findInput.value, requestId });
+    } else {
+      window.webkit?.messageHandlers?.xedocDesktop?.postMessage({
+        kind: "panelFind", panelId: entry.panelId, frameUrl: entry.url, query: this.findInput.value, requestId,
+      });
+    }
+  }
+
+  stepFind(direction) {
+    if (!this.findPanelId) return;
+    const entry = this.entries.get(this.findPanelId);
+    if (!entry) return;
+    const requestId = ++this.findRequestId;
+    if (entry?.website) {
+      this.websiteCommand("find", {
+        id: entry.panelId, query: this.findInput.value, forward: direction > 0, requestId,
+      });
+    } else {
+      window.webkit?.messageHandlers?.xedocDesktop?.postMessage({
+        kind: "panelFind", panelId: entry.panelId, frameUrl: entry.url,
+        query: this.findInput.value, forward: direction > 0, requestId,
+      });
+    }
+  }
+
+  closeFind() {
+    this.clearFindPanel(this.findPanelId);
+    this.findPanelId = null;
+    this.findInput.value = "";
+    this.findCount.textContent = "";
+    this.findBar.hidden = true;
+    this.tabs.querySelector('[aria-selected="true"]')?.focus();
+  }
+
+  clearFindPanel(panelId) {
+    const entry = this.entries.get(panelId);
+    const requestId = ++this.findRequestId;
+    if (entry?.website) this.websiteCommand("stopFind", { id: entry.panelId, requestId });
+    else if (entry) {
+      window.webkit?.messageHandlers?.xedocDesktop?.postMessage({
+        kind: "panelFind", panelId: entry.panelId, frameUrl: entry.url, query: "", requestId,
+      });
+    }
   }
 
   contextKey(context) {
@@ -406,6 +528,7 @@ window.XedocPluginPanels = class {
       select.textContent = entry.title || "Plugin panel";
       select.title = entry.target || select.textContent;
       const activate = () => {
+        if (this.findPanelId && this.findPanelId !== entry.panelId) this.closeFind();
         if (entry.website) entry.presentation = "foreground";
         this.selected.set(this.key, entry.panelId);
         this.render();

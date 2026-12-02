@@ -11,6 +11,7 @@ const { localAccess, readLocalHost } = require("./local-host");
 const { registerUI, uiWebPreferences, uiPage, autosaveBounds } = require("./ui-bridge");
 const { WebsitePanel, describeLoadError } = require("./website-panel");
 const { browserInput } = require("./browser-input");
+const { findInPluginFrame } = require("./browser-find");
 const { waitForBackgroundFrame } = require("./browser-rendering");
 const { validatedHostURL, validatedWebsiteURL, sameOrigin } = require("./urls");
 const { displayHostName } = require("./ui/host-display-name");
@@ -123,6 +124,12 @@ class HostConnection {
     this.window.removeMenu();
     this.window.on("page-title-updated", (event) => event.preventDefault());
     this.contents = this.window.webContents;
+    this.contents.on("before-input-event", (event, input) => {
+      const modifier = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
+      if (input.type !== "keyDown" || !modifier || input.alt || input.key.toLowerCase() !== "f") return;
+      event.preventDefault();
+      this.contents.executeJavaScript("window.xedocOpenFind?.()").catch(() => {});
+    });
     autosaveBounds(this.window, autosaveName);
     this.window.on("resize", () => this.layout());
     this.observeContents(this.contents);
@@ -315,6 +322,9 @@ class HostConnection {
       case "website":
         this.receiveWebsiteCommand(event);
         break;
+      case "panelFind":
+        this.findPluginPanel(event);
+        break;
       case "browserAutomation":
         this.receiveBrowserAutomation(event);
         break;
@@ -408,6 +418,7 @@ class HostConnection {
         if (this.websites.size >= 64 || panel || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
             || !url) return;
         const created = new WebsitePanel({
+          id,
           window: this.window,
           activate: () => {
             this.show();
@@ -469,6 +480,16 @@ class HostConnection {
         break;
       case "reload":
         panel?.view.webContents.reload();
+        break;
+      case "find":
+        if (panel && typeof event.query === "string") {
+          panel.find(
+            event.query.slice(0, 256), event.forward !== false, event.forward === undefined, event.requestId,
+          );
+        }
+        break;
+      case "stopFind":
+        panel?.stopFind(event.requestId);
         break;
       case "onepassword":
         if (panel) void extensions.openOnePassword(panel.view.webContents);
@@ -588,6 +609,37 @@ class HostConnection {
           reply(JSON.parse(json));
         }).catch((error) => reply(null, error));
       }
+    }
+  }
+
+  async findPluginPanel(event) {
+    if (typeof event.panelId !== "string" || typeof event.requestId !== "number"
+        || typeof event.query !== "string" || typeof event.frameUrl !== "string"
+        || event.query.length > 256 || event.frameUrl.length > 4096) return;
+    let panelURL;
+    try {
+      panelURL = new URL(event.frameUrl, this.url);
+    } catch {
+      return;
+    }
+    const capabilityPrefix = panelURL.pathname.match(/^\/plugin-ui\/[^/]+\//)?.[0];
+    if (!sameOrigin(panelURL.href, this.url) || !capabilityPrefix) return;
+    const frame = this.contents.mainFrame.framesInSubtree.find((candidate) => {
+      try {
+        const candidateURL = new URL(candidate.url);
+        return sameOrigin(candidateURL.href, this.url) && candidateURL.pathname.startsWith(capabilityPrefix);
+      } catch {
+        return false;
+      }
+    });
+    const result = frame
+      ? await findInPluginFrame(frame, event.query, event.forward !== false, event.forward === undefined)
+        .catch(() => ({ matches: 0, activeMatchOrdinal: 0 }))
+      : { matches: 0, activeMatchOrdinal: 0 };
+    if (!this.closed) {
+      this.contents.executeJavaScript(
+        `window.xedocPanelFindResult?.(${JSON.stringify(result)}, ${JSON.stringify(event.panelId)}, ${event.requestId})`,
+      ).catch(() => {});
     }
   }
 

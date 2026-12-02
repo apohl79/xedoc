@@ -356,7 +356,7 @@ aside button.project {
 #session-view { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; }
 #session-layout { display: flex; flex: 1; min-width: 0; min-height: 0; }
 #session-frames { display: flex; flex: 1; min-width: 0; min-height: 0; }
-#plugin-panels { display: flex; flex: 0 0 var(--plugin-panel-width, 50%); flex-direction: column; min-width: 0; background: var(--canvas); }
+#plugin-panels { position: relative; display: flex; flex: 0 0 var(--plugin-panel-width, 50%); flex-direction: column; min-width: 0; background: var(--canvas); }
 #plugin-panel-divider { flex: 0 0 5px; background: var(--tabbar); border-inline: 1px solid var(--border); cursor: col-resize; touch-action: none; }
 #plugin-panel-divider:hover, #plugin-panel-divider:focus-visible, .panel-resizing #plugin-panel-divider { background: var(--accent); }
 #plugin-panel-divider:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -384,6 +384,29 @@ aside button.project {
 .website-toolbar input { flex: 1; min-width: 0; }
 .website-error { padding: 8px; color: var(--text); }
 .website-viewport { flex: 1; min-height: 0; }
+.panel-find {
+  position: absolute;
+  z-index: 3;
+  top: 10px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  width: min(440px, calc(100% - 24px));
+  min-height: 52px;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--dialog);
+  box-shadow: 0 8px 28px #0008;
+}
+.panel-find[hidden] { display: none; }
+.panel-find input { flex: 1; min-width: 0; height: 32px; border: 0; background: transparent; color: var(--text); }
+.panel-find input:focus { outline: none; }
+.panel-find-count { flex: none; min-width: 34px; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
+.panel-find button { flex: none; width: 32px; height: 32px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 19px; }
+.panel-find button:hover { background: var(--hover); color: var(--text); }
+.panel-find button:last-child { font-size: 24px; }
 .session-frame { display: block; width: 100%; height: 100%; flex: 1; border: 0; background: var(--canvas); }
 .terminal-frame { flex: 1; min-width: 0; min-height: 0; padding: 6px 8px; background: var(--canvas); }
 .terminal-frame .xterm { height: 100%; }

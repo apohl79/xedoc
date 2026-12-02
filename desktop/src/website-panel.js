@@ -8,7 +8,7 @@ const { BrowserDownloads } = require("./browser-downloads");
 const extensions = require("./website-extensions");
 
 class WebsitePanel {
-  constructor({ changed, openNew, window, activate }) {
+  constructor({ id, changed, openNew, window, activate }) {
     // Panels share the persistent default session so logins carry across panels and launches.
     this.view = new WebContentsView({
       webPreferences: { session: session.defaultSession, sandbox: true, contextIsolation: true, backgroundThrottling: false },
@@ -19,11 +19,30 @@ class WebsitePanel {
     this.title = "Website";
     this.address = "";
     this.error = null;
+    this.id = id;
+    this.window = window;
     this.changed = changed;
     this.openNew = openNew;
     const contents = this.view.webContents;
     this.devtools = new BrowserDevtools(contents);
     this.downloads = new BrowserDownloads(contents);
+    this.findMatches = 0;
+    contents.on("found-in-page", (_event, result) => {
+      if (result.requestId !== this.findInPageRequestId) return;
+      this.findMatches = result.matches;
+      this.window.webContents.executeJavaScript(
+        `window.xedocPanelFindResult?.(${JSON.stringify(result)}, ${JSON.stringify(this.id)}, ${this.findRequestId})`,
+      ).catch(() => {});
+    });
+    contents.on("before-input-event", (event, input) => {
+      const modifier = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
+      if (input.type !== "keyDown" || !modifier || input.alt || input.key.toLowerCase() !== "f") return;
+      event.preventDefault();
+      this.window.webContents.focus();
+      this.window.webContents.executeJavaScript(
+        `window.xedocOpenFind?.(${JSON.stringify(this.id)})`,
+      ).catch(() => {});
+    });
     contents.on("page-title-updated", (_event, title) => {
       this.title = title || hostname(contents.getURL()) || "Website";
       this.changed();
@@ -78,6 +97,25 @@ class WebsitePanel {
     this.address = url;
     this.title = hostname(url) || "Website";
     this.view.webContents.loadURL(url).catch(() => {});
+  }
+
+  find(query, forward = true, findNext = false, requestId) {
+    const contents = this.view.webContents;
+    this.findRequestId = requestId;
+    if (!query) {
+      contents.stopFindInPage("clearSelection");
+      this.findInPageRequestId = null;
+      this.findMatches = 0;
+      return;
+    }
+    this.findInPageRequestId = contents.findInPage(query, { forward, findNext });
+  }
+
+  stopFind(requestId) {
+    this.view.webContents.stopFindInPage("clearSelection");
+    this.findRequestId = requestId;
+    this.findInPageRequestId = null;
+    this.findMatches = 0;
   }
 
   submitAddress(text) {
