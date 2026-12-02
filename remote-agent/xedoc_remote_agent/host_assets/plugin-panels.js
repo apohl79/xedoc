@@ -378,7 +378,9 @@ window.XedocPluginPanels = class {
   render() {
     const nativeBrowser = !!window.webkit?.messageHandlers?.xedocDesktop;
     this.newBrowserTab.hidden = !this.key || !nativeBrowser;
-    const visible = [...this.entries.values()].filter((entry) => entry.key === this.key);
+    const visible = [...this.entries.values()]
+      .filter((entry) => entry.key === this.key)
+      .sort((left, right) => Number(left.presentation === "background") - Number(right.presentation === "background"));
     const foreground = visible.filter((entry) => entry.presentation !== "background");
     if (!foreground.some((entry) => entry.panelId === this.selected.get(this.key))) {
       this.selected.set(this.key, foreground[0]?.panelId);
