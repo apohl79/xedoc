@@ -337,3 +337,30 @@ closest `pyproject.toml`'s `requires-python` field to see what minimum runtime v
 Tests and features must support Linux, macOS and Windows unless feature is explicitly OS-specific.
 
 Xedoc supports running connected app-server and exec-server on different operating systems.
+
+## Release build hosts
+
+- Apple silicon Macs use the normal release workflow; no Intel-specific Xcode setup is needed.
+- On the Intel Mac mini 2018 release host running macOS Sequoia 15.7.4 (validated
+  2026-12-03), use Xcode 26.3 for iOS 26 builds. Verify the active toolchain with
+  `xcodebuild -version` and `xcrun --sdk iphoneos --show-sdk-version` before releasing;
+  this setup reports Xcode 26.3 and iOS SDK 26.2. “Universal” describes CPU
+  architectures, not the minimum macOS version: Xcode 26.6 requires macOS Tahoe
+  26.2, which does not support this Mac mini.
+- When changing Xcode versions, do not assume `--resume` validates the SDK in cached
+  iOS outputs. It can reuse a version-matching
+  `dist/xedoc/<version>/xedoc-ios-<version>.zip` and TestFlight archive at
+  `dist/xedoc/.ios-archive/Xedoc.xcarchive` even if they were built with an older
+  SDK. Check `DTSDKName` in `Products/Applications/Xedoc.app/Info.plist` inside the
+  archive. If stale, move the archive aside rather than deleting it, then rebuild
+  iOS without publishing before resuming the full release:
+
+  ```sh
+  python3 scripts/build_xedoc_release.py --ios-only --force --skip-github-release --skip-testflight
+  scripts/build_xedoc_release.sh --resume \
+    --target macos-arm64 \
+    --target macos-x86_64 \
+    --target linux-arm64 \
+    --target linux-x86_64 \
+    --target windows-x86_64
+  ```
