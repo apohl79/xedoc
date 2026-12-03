@@ -35,7 +35,7 @@ struct HostWebView: UIViewRepresentable {
             configuration.userContentController.addUserScript(WKUserScript(
                 source: "document.documentElement.classList.add('ios-phone');",
                 injectionTime: .atDocumentStart,
-                forMainFrameOnly: true
+                forMainFrameOnly: false
             ))
         }
         configuration.userContentController.add(context.coordinator, name: "xedocNotifications")
