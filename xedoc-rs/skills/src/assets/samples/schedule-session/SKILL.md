@@ -1,57 +1,85 @@
 ---
 name: schedule-session
-description: Create a macOS LaunchAgent that periodically submits a user-defined recurring task either to the Xedoc session invoking this skill or to a fresh session started for each run.
+description: Create a recurring Xedoc session task with the native scheduler on macOS, Windows, or Linux.
 ---
 
 # Schedule Session
 
-1. Ask the user for a schedule, suggesting:
-   - Every 24 hours at 09:00 (`daily-9`)
-   - Every 12 hours at 00:00 and 12:00 (`twice-daily`)
-   - Every 6 hours (`every-6h`, at 00:00, 06:00, 12:00, 18:00)
-   - Every 2 hours (`every-2h`, on even hours)
-   - Every hour (`hourly`, on the hour)
-   - Custom (`custom`): ask for local times and optional days, then encode the
-     exact `StartCalendarInterval` entries as JSON. Do not guess a custom
-     schedule.
-2. Ask for the exact recurring task to submit on each run. Clarify whether the
-   task needs unattended authorization for consequential actions; installing
-   a schedule is not approval for actions the task itself requires.
-3. Ask which session each run should use. Do not assume either option:
-   - Resume this session (`resume`): each run continues this conversation and
-     sees its history; runs steer this session if it is busy.
-   - Fresh session per run (`fresh`): each run starts a new session in the
-     current working directory with no prior history, so the task text must be
-     self-contained.
-   Ask steps 1–3 together in one question set when the user-input tool allows.
-4. For `resume`, the installer obtains the current session ID from
-   `XEDOC_THREAD_ID` in the invoking agent's environment, not from another job,
-   a copied example, or the latest session in the directory, and fails rather
-   than scheduling the wrong session when it is unavailable. Use the current
-   working directory. Do not store secrets in the task.
-5. For a daily or weekday job, use `--catch-up daily` unless the user
-   explicitly wants missed runs skipped. This permits only one local daily
-   time, optionally filtered by weekday; do not apply it to hourly,
-   multiple-times-per-day, or Day/Month schedules. Preserve an existing job's
-   schedule, task text, and session when only catch-up is requested; do not ask
-   again or create a duplicate job.
-6. Install the schedule only through a supported Xedoc scheduling mechanism.
-   Do not create a LaunchAgent or invoke an installer unless its implementation
-   is present and verified for this Xedoc version. If no supported mechanism
-   is available, explain the blocker and stop rather than guessing at the
-   control socket, RPC protocol, session identity, or unattended permissions.
-7. Report the label, local schedule, catch-up policy, session mode, task
-   summary, and paths returned by the installer. Do not manually trigger the
-   newly created job unless requested. Enabling daily catch-up may itself
-   submit today's due job when loaded; state this before installation. In
-   `resume` mode the job starts an idle session turn or steers an active turn;
-   in `fresh` mode it starts a new session and turn. Both use the app-server
-   control socket; the job does not enable Matrix or add approvals not
-   requested by the user.
+Use the installer in `scripts/create_job.py`. It supports macOS LaunchAgents,
+Windows Task Scheduler, and Linux systemd user timers. Do not hand-write
+scheduler jobs or substitute cron. If the required native scheduler is
+unavailable, stop and explain the blocker.
+
+## Gather the request
+
+Ask for the schedule, exact task, session mode, and unattended authorization
+together when structured input is available:
+
+- Schedule: `daily-0`, `daily-9`, `twice-daily`, `every-6h`, `every-2h`,
+  `hourly`, or `custom`. Custom uses a JSON array with `Hour`, `Minute`, and
+  optional `Weekday` (Monday=0 through Sunday=6), for example
+  `[{"Hour":0,"Minute":0}]`.
+- Exact task text to submit each time.
+- Session: `resume` continues this conversation; `fresh` starts a new session
+  each time in the current working directory.
+- Confirm that consequential actions in the recurring task are authorized to
+  run unattended. Creating the schedule does not itself grant that authority.
+
+For `resume`, the installer reads the current session ID only from
+`XEDOC_THREAD_ID` in the invoking agent's environment and fails if it is
+missing or invalid. Never infer the ID from another job, a copied example, or
+the latest session in the directory. Do not store secrets in the task text.
+
+## Install
+
+For a daily job, use `--catch-up daily` unless the user wants missed runs
+skipped. Catch-up supports one daily time, optionally filtered by weekday.
+Do not use it for multiple times per day or hourly schedules. If the user
+chooses skip, pass `--catch-up skip`.
+
+Before installing a daily catch-up job, tell the user it may submit today's
+task immediately if today's scheduled time has passed. Do not manually trigger
+the new job unless requested.
+
+Invoke the installer with the confirmed values. For example:
+
+```sh
+python3 scripts/create_job.py \
+  --schedule daily-9 \
+  --name morning-check \
+  --task 'Check the project status.' \
+  --mode resume \
+  --cwd "$PWD" \
+  --catch-up daily
+```
+
+For custom times, include `--schedule custom --calendar-json '<JSON array>'`.
+For `fresh`, omit `--session-id`; for `resume`, let the installer read
+`XEDOC_THREAD_ID`.
+
+The installer creates a uniquely named per-user job and does not update or
+remove existing jobs. It saves the runner and a private job configuration
+under `$XEDOC_HOME/scheduled-sessions/`, then registers the job with the
+platform's native scheduler. The runner starts the local app-server daemon
+before submitting work through the controller API.
+
+Each run uses the installing user's session and XEDOC_HOME. It does not add
+approvals, enable Matrix, or bypass authentication and permission checks.
+Scheduled work may wait or fail if the user is logged out, credentials are
+expired, or an interactive permission is required. In `resume` mode, an idle
+session receives a new turn and an active session is steered. In `fresh` mode,
+a new session and turn are started.
+
+If installation fails, report the concrete error and do not try a different
+scheduler or modify an existing job as a workaround.
 
 ## Existing scheduled jobs
 
-Do not modify, reload, or remove an existing LaunchAgent unless the user
-explicitly requests that exact operation and a supported Xedoc scheduling
-mechanism documents its state and lifecycle behavior. Never infer task
-submission or completion from a log or briefing file alone.
+Never modify, reload, or remove an existing scheduled job unless the user
+explicitly requests that exact operation. Do not infer task submission or
+completion from logs or a briefing file alone.
+
+## Report
+
+Report the returned label, local schedule, catch-up policy, session mode, task
+summary, scheduler registration path, and job/runner paths.

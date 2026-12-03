@@ -1,4 +1,4 @@
 interface:
   display_name: "Schedule Session"
-  short_description: "Create a recurring launchd job for a Xedoc session"
+  short_description: "Schedule a recurring Xedoc session task"
   default_prompt: "Use $schedule-session to schedule a recurring Xedoc task."
