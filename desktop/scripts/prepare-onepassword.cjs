@@ -6,7 +6,8 @@ const path = require("node:path");
 
 const extensionId = "aeblfdkhhhdcdjpifhhbdiojplfjncoa";
 const expectedHash =
-  "00aaf858dc612e2616d9c3a567c6ecefa91b33415bc7438802894d8c3ea91662";
+  "d4100ee3b68a85f0a8b31a90943c41e9ea76a073929c7bd4a466460242a96e65";
+const expectedVersion = "8.12.48.25";
 const downloadUrl = `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=150.0.0.0&acceptformat=crx2,crx3&x=id%3D${extensionId}%26installsource%3Dondemand%26uc`;
 const limit = 32 * 1024 * 1024;
 const marker = ".xedoc-onepassword-probe";
@@ -45,7 +46,7 @@ function fields(bytes) {
 function verify(crx) {
   if (hash(crx).toString("hex") !== expectedHash) {
     throw new Error(
-      "CRX differs from reviewed release 8.12.46.29; refresh requires code review",
+      `CRX differs from reviewed release ${expectedVersion}; refresh requires code review`,
     );
   }
   if (
@@ -167,6 +168,8 @@ async function prepare({
     await extract(zipPath, { dir: unpacked });
     const manifestPath = path.join(unpacked, "manifest.json");
     const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8"));
+    if (manifest.version !== expectedVersion)
+      throw new Error(`Expected 1Password ${expectedVersion}, received ${manifest.version}`);
     manifest.key = key;
     await fs.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     await fs.writeFile(path.join(unpacked, marker), expectedHash);

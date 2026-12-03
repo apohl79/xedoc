@@ -14,7 +14,7 @@ pnpm --filter @xedoc/onepassword-probe dist:mac
 ```
 
 Preparation downloads only the official stable 1Password CRX, pins reviewed
-version 8.12.46.29, verifies its CRX3 developer signature against the official
+version 8.12.48.25, verifies its CRX3 developer signature against the official
 extension ID, and preserves that identity in the extracted manifest. Download
 and extraction happen only when explicitly running these commands, not during
 dependency installation. Starts rebuild generated `extension/` from the verified
