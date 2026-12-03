@@ -301,6 +301,8 @@ final class MobileWebView: WKWebView, UIGestureRecognizerDelegate {
         let swipe = UIPanGestureRecognizer(target: self, action: #selector(swiped))
         swipe.maximumNumberOfTouches = 1
         swipe.cancelsTouchesInView = false
+        swipe.delaysTouchesBegan = false
+        swipe.delaysTouchesEnded = false
         swipe.delegate = self
         addGestureRecognizer(swipe)
     }
