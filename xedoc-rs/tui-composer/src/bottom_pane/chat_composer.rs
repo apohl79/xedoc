@@ -1170,10 +1170,27 @@ impl ChatComposer {
         let pasted = sanitize_user_text(&pasted);
         let before_cursor = &self.draft.textarea.text()[..self.draft.textarea.cursor()];
         let line = before_cursor.rsplit('\n').next().unwrap_or_default();
-        let prefix_len = line
-            .trim_start_matches([' ', '\t'])
-            .starts_with('>')
-            .then(|| line.len() - line.trim_start_matches([' ', '\t', '>']).len());
+        let prefix_len = {
+            let bytes = line.as_bytes();
+            let mut prefix_len = 0;
+            while matches!(bytes.get(prefix_len), Some(b' ' | b'\t')) {
+                prefix_len += 1;
+            }
+            if bytes.get(prefix_len) == Some(&b'>') {
+                loop {
+                    prefix_len += 1;
+                    while matches!(bytes.get(prefix_len), Some(b' ' | b'\t')) {
+                        prefix_len += 1;
+                    }
+                    if bytes.get(prefix_len) != Some(&b'>') {
+                        break;
+                    }
+                }
+                Some(prefix_len)
+            } else {
+                None
+            }
+        };
         let pasted = if let Some(prefix_len) = prefix_len {
             let prefix = &line[..prefix_len];
             let separator = if prefix.ends_with('>') { " " } else { "" };
