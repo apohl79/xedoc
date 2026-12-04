@@ -26,6 +26,8 @@ sha2 = { workspace = true }
 thiserror = { workspace = true }
 tiny_http = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
+reqwest = { workspace = true, features = ["json", "rustls-tls"] }
+tracing = { workspace = true }
 url = { workspace = true }
 webbrowser = { workspace = true }
 xedoc-api = { workspace = true }

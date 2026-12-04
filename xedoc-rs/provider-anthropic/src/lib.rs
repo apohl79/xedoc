@@ -1,4 +1,5 @@
 mod cache;
+mod claude_code_version;
 mod client;
 mod history;
 mod oauth;
@@ -10,6 +11,7 @@ mod request;
 mod stream;
 mod types;
 
+pub use claude_code_version::ClaudeCodeVersionCache;
 pub use client::AnthropicClient;
 pub use oauth::AnthropicAccountFailureKind;
 pub use oauth::AnthropicAccountPool;

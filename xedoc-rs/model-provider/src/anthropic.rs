@@ -3,8 +3,8 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::OnceLock;
 
+use tokio::sync::OnceCell;
 use xedoc_api::Provider;
 use xedoc_api::SharedAuthProvider;
 use xedoc_http_client::HttpClientFactory;
@@ -25,6 +25,7 @@ use xedoc_provider_anthropic::ANTHROPIC_OAUTH_TOKEN_ENDPOINT;
 use xedoc_provider_anthropic::AnthropicAccountPool;
 use xedoc_provider_anthropic::AnthropicCredentialLoad;
 use xedoc_provider_anthropic::AnthropicOAuthAuthProvider;
+use xedoc_provider_anthropic::ClaudeCodeVersionCache;
 use xedoc_provider_anthropic::load_anthropic_oauth_credentials;
 use xedoc_utils_home_dir::find_xedoc_home;
 
@@ -44,6 +45,7 @@ pub(crate) struct AnthropicModelProvider {
     configured: ConfiguredModelProvider,
     oauth_accounts: Arc<Mutex<CachedOAuthAccounts>>,
     credential_directory: Option<PathBuf>,
+    claude_code_version_cache: Option<ClaudeCodeVersionCache>,
 }
 
 impl fmt::Debug for AnthropicModelProvider {
@@ -84,13 +86,16 @@ impl AnthropicModelProvider {
         Arc::new(AnthropicModelsEndpoint {
             provider: self.clone(),
             configured_endpoint: self.configured.models_endpoint(),
-            endpoint: OnceLock::new(),
+            endpoint: OnceCell::new(),
         })
     }
 
-    fn oauth_models_endpoint(&self) -> Option<Arc<dyn ModelsEndpointClient>> {
+    async fn oauth_models_endpoint(&self) -> Option<Arc<dyn ModelsEndpointClient>> {
         if !self.uses_oauth() {
             return None;
+        }
+        if let Some(version_cache) = self.claude_code_version_cache.as_ref() {
+            version_cache.refresh_and_wait().await;
         }
         let auth = self.oauth_auth().ok()?;
         let endpoint = crate::models_endpoint::OpenAiModelsEndpoint::new_with_api_key_source(
@@ -133,6 +138,14 @@ impl AnthropicModelProvider {
             Ok(directory) => (Some(directory), io::ErrorKind::NotFound),
             Err(error) => (None, error.kind()),
         };
+        let claude_code_version_cache = credential_directory
+            .as_deref()
+            .and_then(std::path::Path::parent)
+            .map(|directory| {
+                let cache = ClaudeCodeVersionCache::new(directory.join("claude-code-version"));
+                cache.refresh();
+                cache
+            });
         Self {
             configured,
             oauth_accounts: Arc::new(Mutex::new(CachedOAuthAccounts {
@@ -140,6 +153,7 @@ impl AnthropicModelProvider {
                 accounts: OAuthAccounts::Unavailable(unavailable_kind),
             })),
             credential_directory,
+            claude_code_version_cache,
         }
     }
 
@@ -163,6 +177,9 @@ impl AnthropicModelProvider {
             credential,
             Arc::clone(accounts),
             ANTHROPIC_OAUTH_TOKEN_ENDPOINT.to_string(),
+            self.claude_code_version_cache
+                .clone()
+                .ok_or_else(|| self.missing_credentials_error(&oauth_accounts))?,
         )))
     }
 
@@ -264,7 +281,12 @@ impl ModelProvider for AnthropicModelProvider {
                 Some(api_key) => {
                     Ok(Arc::new(AnthropicApiKeyAuthProvider::new(api_key)) as SharedAuthProvider)
                 }
-                None => self.oauth_auth(),
+                None => {
+                    if let Some(version_cache) = self.claude_code_version_cache.as_ref() {
+                        version_cache.refresh_and_wait().await;
+                    }
+                    self.oauth_auth()
+                }
             }
         })
     }
@@ -305,17 +327,20 @@ impl ModelProvider for AnthropicModelProvider {
 struct AnthropicModelsEndpoint {
     provider: AnthropicModelProvider,
     configured_endpoint: Arc<dyn ModelsEndpointClient>,
-    endpoint: OnceLock<Arc<dyn ModelsEndpointClient>>,
+    endpoint: OnceCell<Arc<dyn ModelsEndpointClient>>,
 }
 
 impl AnthropicModelsEndpoint {
-    fn endpoint(&self) -> &Arc<dyn ModelsEndpointClient> {
+    async fn endpoint(&self) -> &Arc<dyn ModelsEndpointClient> {
         // Cache scope and fetch must keep the same OAuth account across awaits.
-        self.endpoint.get_or_init(|| {
-            self.provider
-                .oauth_models_endpoint()
-                .unwrap_or_else(|| Arc::clone(&self.configured_endpoint))
-        })
+        self.endpoint
+            .get_or_init(|| async {
+                self.provider
+                    .oauth_models_endpoint()
+                    .await
+                    .unwrap_or_else(|| Arc::clone(&self.configured_endpoint))
+            })
+            .await
     }
 }
 
@@ -330,7 +355,7 @@ impl fmt::Debug for AnthropicModelsEndpoint {
 
 impl ModelsEndpointClient for AnthropicModelsEndpoint {
     fn cache_scope(&self) -> ModelsEndpointFuture<'_, Result<Option<String>>> {
-        Box::pin(async move { self.endpoint().cache_scope().await })
+        Box::pin(async move { self.endpoint().await.cache_scope().await })
     }
 
     fn has_command_auth(&self) -> bool {
@@ -342,7 +367,7 @@ impl ModelsEndpointClient for AnthropicModelsEndpoint {
     }
 
     fn uses_xedoc_backend(&self) -> ModelsEndpointFuture<'_, bool> {
-        Box::pin(async move { self.endpoint().uses_xedoc_backend().await })
+        Box::pin(async move { self.endpoint().await.uses_xedoc_backend().await })
     }
 
     fn list_models<'a>(
@@ -352,6 +377,7 @@ impl ModelsEndpointClient for AnthropicModelsEndpoint {
     ) -> ModelsEndpointFuture<'a, Result<(Vec<ModelInfo>, Option<String>)>> {
         Box::pin(async move {
             self.endpoint()
+                .await
                 .list_models(client_version, http_client_factory)
                 .await
         })

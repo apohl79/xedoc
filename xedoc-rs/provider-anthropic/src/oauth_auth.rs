@@ -15,6 +15,7 @@ use xedoc_api::TransportError;
 use crate::AnthropicAccountFailureKind;
 use crate::AnthropicAccountPool;
 use crate::AnthropicOAuthAccount;
+use crate::ClaudeCodeVersionCache;
 use crate::oauth_refresh::AnthropicRefreshOutcome;
 use crate::oauth_refresh::refresh_anthropic_oauth_account;
 
@@ -25,6 +26,7 @@ pub struct AnthropicOAuthAuthProvider {
     account_path: PathBuf,
     accounts: Arc<AnthropicAccountPool>,
     refresh_endpoint: String,
+    claude_code_version_cache: ClaudeCodeVersionCache,
     applied_access_token: Mutex<Option<String>>,
 }
 
@@ -33,11 +35,13 @@ impl AnthropicOAuthAuthProvider {
         account: AnthropicOAuthAccount,
         accounts: Arc<AnthropicAccountPool>,
         refresh_endpoint: String,
+        claude_code_version_cache: ClaudeCodeVersionCache,
     ) -> Self {
         Self {
             account_path: account.source_path,
             accounts,
             refresh_endpoint,
+            claude_code_version_cache,
             applied_access_token: Mutex::new(None),
         }
     }
@@ -69,7 +73,11 @@ impl AuthProvider for AnthropicOAuthAuthProvider {
         merge_beta_header(headers, ANTHROPIC_OAUTH_BETA);
         let _ = headers.insert(
             http::header::USER_AGENT,
-            HeaderValue::from_static("claude-cli/2.1.0 (external, cli)"),
+            HeaderValue::from_str(&format!(
+                "claude-cli/{} (external, cli)",
+                self.claude_code_version_cache.version()
+            ))
+            .unwrap_or_else(|_| HeaderValue::from_static("claude-cli/2.1.0 (external, cli)")),
         );
         let _ = headers.insert(
             "anthropic-dangerous-direct-browser-access",
