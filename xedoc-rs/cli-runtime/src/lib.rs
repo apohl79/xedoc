@@ -541,6 +541,10 @@ struct LogoutCommand {
 
 #[derive(Debug, Parser)]
 struct AppServerCommand {
+    /// Run only the outbound HTTPS bridge connector using this JSON configuration.
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["listen", "stdio"])]
+    bridge_connector: Option<PathBuf>,
+
     /// Omit to run the app server; specify a subcommand for tooling.
     #[command(subcommand)]
     subcommand: Option<AppServerSubcommand>,
@@ -1114,12 +1118,18 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
             let loader_overrides =
                 loader_overrides_for_profile(interactive.config_profile_v2.as_ref())?;
             let AppServerCommand {
+                bridge_connector,
                 subcommand,
                 strict_config: app_server_strict_config,
                 listen,
                 stdio,
                 auth,
             } = app_server_cli;
+            if bridge_connector.is_some() && subcommand.is_some() {
+                anyhow::bail!(
+                    "--bridge-connector cannot be combined with an app-server subcommand"
+                );
+            }
             let strict_config = app_server_strict_config || root_strict_config;
             reject_strict_config_for_app_server_subcommand(strict_config, subcommand.as_ref())?;
             reject_remote_mode_for_app_server_subcommand(
@@ -1129,6 +1139,10 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
             )?;
             match subcommand {
                 None => {
+                    if let Some(path) = bridge_connector {
+                        xedoc_app_server::run_bridge_connector(&path).await?;
+                        return Ok(());
+                    }
                     let transport = if stdio {
                         xedoc_app_server::AppServerTransport::Stdio
                     } else {

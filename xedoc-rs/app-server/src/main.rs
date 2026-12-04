@@ -19,6 +19,10 @@ const DISABLE_MANAGED_CONFIG_ENV_VAR: &str = "XEDOC_APP_SERVER_DISABLE_MANAGED_C
 #[derive(Debug, Parser)]
 #[command(version)]
 struct AppServerArgs {
+    /// Run only the outbound HTTPS bridge connector using this JSON configuration.
+    #[arg(long, value_name = "PATH", conflicts_with = "listen")]
+    bridge_connector: Option<PathBuf>,
+
     #[command(flatten)]
     config_overrides: CliConfigOverrides,
 
@@ -57,6 +61,7 @@ struct AppServerArgs {
 fn main() -> anyhow::Result<()> {
     arg0_dispatch_or_else(move |arg0_paths: Arg0DispatchPaths| async move {
         let AppServerArgs {
+            bridge_connector,
             config_overrides,
             listen,
             session_source,
@@ -65,6 +70,9 @@ fn main() -> anyhow::Result<()> {
             #[cfg(debug_assertions)]
             disable_plugin_startup_tasks_for_tests,
         } = AppServerArgs::parse();
+        if let Some(path) = bridge_connector {
+            return xedoc_app_server::run_bridge_connector(&path).await;
+        }
         let loader_overrides = if disable_managed_config_from_debug_env() {
             LoaderOverrides::without_managed_config_for_tests()
         } else {

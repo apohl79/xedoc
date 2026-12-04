@@ -83,7 +83,7 @@ struct PairDeviceView: View {
                             Text(bridgeStatus == "unreachable" ? "Only if you intend to change this host’s port:" : "Run on the host you want to reach:")
                             Text("xedoc-remote-agentd device-pairing setup --bridge-origin https://sendnix.de:\(port)")
                                 .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
-                            Text("Setup installs frpc, configures this host’s proxy and automatic startup, and verifies the public route. It requires this host’s transport certificate, private key, and the public bridge CA in ~/.xedoc/bridge/transport; use --transport-ca, --transport-cert, and --transport-key for other paths. Obtain them through a trusted channel, never from the bridge. Keep the transport CA’s private key off the host.")
+                            Text("Setup configures Xedoc’s built-in HTTPS bridge connector and automatic startup, and verifies the public route. It requires this host’s transport certificate, private key, and the public bridge CA in ~/.xedoc/bridge/transport; use --transport-ca, --transport-cert, and --transport-key for other paths. Obtain them through a trusted channel, never from the bridge. Keep the transport CA’s private key off the host.")
                             Text("Once setup reports the bridge is ready, choose Check again here and create a new invitation.")
                             Text("This check does not reserve the port. An offline connector can look unused; if the name or port is already claimed, check again. Changing a host’s port requires its devices to pair again. Direct host sign-in stays unchanged.")
                                 .font(.callout).foregroundStyle(.secondary)

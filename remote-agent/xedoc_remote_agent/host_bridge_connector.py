@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 import hashlib
 from http.client import HTTPConnection, HTTPException
 from http.cookies import SimpleCookie
-import io
 import json
 import os
 from pathlib import Path
@@ -13,11 +12,9 @@ import plistlib
 import shutil
 import stat
 import subprocess
-import tarfile
 import time
 from types import SimpleNamespace
 from urllib.parse import urlsplit
-from urllib.request import urlopen
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
@@ -29,25 +26,12 @@ from .host_bridge_setup import _addresses, _port_state, bridge_setup, check_brid
 from .host_gui_config import _write_file
 
 
-_VERSION = "0.72.0"
-_ARCHIVES = {
-    ("Darwin", "x86_64"): (
-        "darwin_amd64",
-        "60439dc6bf794c4182a1a4cac147d642f839d55201607208979eb23aecd09be9",
-    ),
-    ("Darwin", "arm64"): (
-        "darwin_arm64",
-        "6e8576c5b6b9914a86850f6ff4fb81c5a09e706f91f70f64d5f398558bdc9db8",
-    ),
-    ("Linux", "x86_64"): (
-        "linux_amd64",
-        "daf719b32ca2778770bb92955e231a07414d754378b9af328aa2642862479804",
-    ),
-    ("Linux", "aarch64"): (
-        "linux_arm64",
-        "02180b857480302fd934e9ddbd50fe2f73229f99062f88756abc6de9df5e95cf",
-    ),
-}
+def _xedoc_binary(home):
+    binary = home / "packages" / "standalone" / "current" / "bin" / "xedoc"
+    executable = str(binary) if binary.is_file() else shutil.which("xedoc")
+    if executable is None or not os.access(executable, os.X_OK):
+        raise ValueError("Xedoc executable is unavailable; install/update Xedoc first")
+    return Path(executable).absolute()
 
 
 def _private_directory(path):
@@ -159,37 +143,6 @@ def _service(home):
     )
 
 
-def _install_frpc(directory):
-    target = _ARCHIVES.get((platform.system(), platform.machine()))
-    if target is None:
-        raise ValueError("frpc setup supports macOS/Linux on amd64/arm64 only")
-    name, expected = target
-    stem = f"frp_{_VERSION}_{name}"
-    archive = directory / f"{stem}.tar.gz"
-    content = archive.read_bytes() if archive.exists() else b""
-    if hashlib.sha256(content).hexdigest() != expected:
-        with urlopen(
-            f"https://github.com/fatedier/frp/releases/download/v{_VERSION}/{stem}.tar.gz",
-            timeout=60,
-        ) as response:
-            content = response.read(64 * 1024 * 1024 + 1)
-        if (
-            len(content) > 64 * 1024 * 1024
-            or hashlib.sha256(content).hexdigest() != expected
-        ):
-            raise ValueError("Downloaded frpc archive failed its pinned SHA-256 check")
-        _write_file(archive, content)
-    with tarfile.open(fileobj=io.BytesIO(content), mode="r:gz") as package:
-        member = package.getmember(f"{stem}/frpc")
-        if not member.isfile() or member.size > 64 * 1024 * 1024:
-            raise ValueError("The pinned frpc archive has no valid connector binary")
-        binary = package.extractfile(member).read()
-    destination = directory / f"frpc-{_VERSION}"
-    if not destination.exists() or destination.read_bytes() != binary:
-        _write_file(destination, binary, 0o755)
-    return destination
-
-
 def _reload_listener(home, config, expected):
     if _port_state(_addresses("127.0.0.1"), config.port, expected) == "ready":
         return
@@ -268,7 +221,7 @@ def _start_service(service, binary, config, directory):
             json.dumps(str(item), ensure_ascii=False)
             .replace("%", "%%")
             .replace("$", "$$")
-            for item in (binary, "-c", config)
+            for item in (binary, "app-server", "--bridge-connector", config)
         )
         _write_file(
             path,
@@ -289,12 +242,14 @@ def _start_service(service, binary, config, directory):
             plistlib.dumps(
                 {
                     "Label": label,
-                    "ProgramArguments": [str(binary), "-c", str(config)],
+                    "ProgramArguments": [
+                        str(binary), "app-server", "--bridge-connector", str(config)
+                    ],
                     "RunAtLoad": True,
                     "KeepAlive": True,
                     "ThrottleInterval": 10,
-                    "StandardOutPath": str(directory / "frpc.log"),
-                    "StandardErrorPath": str(directory / "frpc.log"),
+                    "StandardOutPath": str(directory / "connector.log"),
+                    "StandardErrorPath": str(directory / "connector.log"),
                 }
             ),
         )
@@ -309,72 +264,37 @@ def _start_service(service, binary, config, directory):
 
 
 def _owns_service(home, service):
-    label, domain = service
-    if domain == "systemd":
-        path = Path.home() / ".config" / "systemd" / "user" / f"{label}.service"
-        config = home / "bridge" / "connector" / "frpc.toml"
-        binary = home / "bridge" / "connector" / f"frpc-{_VERSION}"
-        try:
-            info = path.lstat()
-            content = path.read_text()
-        except FileNotFoundError:
-            return False
-        command = " ".join(
-            json.dumps(str(item), ensure_ascii=False)
-            .replace("%", "%%")
-            .replace("$", "$$")
-            for item in (binary, "-c", config)
+    from .host_bridge_service import _definitions
+
+    _, domain = service
+    definitions = _definitions(home)
+    for label, _, _, _ in definitions:
+        arguments = (
+            ["systemctl", "--user", "is-active", "--quiet", f"{label}.service"]
+            if domain == "systemd"
+            else ["launchctl", "print", f"{domain}/{label}"]
         )
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_uid != os.getuid()
-            or info.st_mode & 0o077
-            or "Description=Xedoc bridge connector" not in content
-            or f"ExecStart={command}" not in content
-        ):
-            return False
         result = subprocess.run(
-            ["systemctl", "--user", "is-active", "--quiet", f"{label}.service"],
-            capture_output=True,
-            timeout=15,
-            check=False,
+            arguments, capture_output=True, text=True, timeout=15, check=False
         )
-        return result.returncode == 0
-    path = Path.home() / "Library" / "LaunchAgents" / f"{label}.plist"
-    try:
-        info = path.lstat()
-        configuration = plistlib.loads(path.read_bytes())
-    except FileNotFoundError:
-        return False
-    config = home / "bridge" / "connector" / "frpc.toml"
-    binary = home / "bridge" / "connector" / f"frpc-{_VERSION}"
-    if not (
-        stat.S_ISREG(info.st_mode)
-        and info.st_uid == os.getuid()
-        and not info.st_mode & 0o077
-        and configuration.get("Label") == label
-        and configuration.get("ProgramArguments", [])[-1:] == [str(config)]
-        and configuration.get("ProgramArguments", [])[:1] == [str(binary)]
-    ):
-        return False
-    result = subprocess.run(
-        ["launchctl", "print", f"{domain}/{label}"],
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    return result.returncode == 0 and any(
-        line.strip() == "state = running" for line in result.stdout.splitlines()
-    )
+        if result.returncode == 0 and (
+            domain == "systemd"
+            or any(line.strip() == "state = running" for line in result.stdout.splitlines())
+        ):
+            return True
+    return False
 
 
 def setup_connector(home, origin=None, ca_path=None, cert_path=None, key_path=None):
+    from .host_bridge_service import (
+        _definitions, remove_legacy_connector, stop_connector, stop_legacy_connector,
+    )
     from .host_device_pairing import HostDevicePairing, _bridge_config
     from .host_gui_bridge import load_bridge_config
 
     home = home.expanduser().resolve()
     if not bridge_enabled(home):
+        stop_legacy_connector(home)
         return {"status": "disabled", "origin": None, "service": None}
     credentials = _credentials(home, ca_path, cert_path, key_path)
     service = _service(home)
@@ -392,13 +312,7 @@ def setup_connector(home, origin=None, ca_path=None, cert_path=None, key_path=No
                 else None
                 for name in ("bridge-ca.crt", "host.crt", "host.key")
             )
-            if installed == tuple(credentials):
-                return {
-                    "status": "ready",
-                    "origin": existing.origin,
-                    "service": "existing connector",
-                }
-            if not _owns_service(home, service):
+            if installed != tuple(credentials) and not _owns_service(home, service):
                 raise ValueError(
                     "The bridge route is already active through another connector. "
                     "Transport credentials were not changed; update that connector "
@@ -412,31 +326,20 @@ def setup_connector(home, origin=None, ca_path=None, cert_path=None, key_path=No
             )
     _private_directory(directory)
     _private_directory(transport)
-    binary = _install_frpc(directory)
+    binary = _xedoc_binary(home)
+    definitions = _definitions(home)
     pairing = HostDevicePairing(home)
     config = _bridge_config(home, pairing, origin)
-    for name, content in zip(("bridge-ca.crt", "host.crt", "host.key"), credentials):
-        _write_file(transport / name, content)
     public = urlsplit(config.origin)
-    identity = hashlib.sha256(config.tls_cert.read_bytes()).hexdigest()[:12]
-    proxy = f"xedoc-{identity}-{config.port}"
     values = {
-        "serverAddr": public.hostname,
-        "serverPort": 7000,
-        "transport.tls.enable": True,
-        "transport.tls.serverName": public.hostname,
-        "transport.tls.trustedCaFile": str(transport / "bridge-ca.crt"),
-        "transport.tls.certFile": str(transport / "host.crt"),
-        "transport.tls.keyFile": str(transport / "host.key"),
+        "relay_host": public.hostname,
+        "remote_port": config.port,
+        "local_port": config.port,
+        "ca_file": str(transport / "bridge-ca.crt"),
+        "cert_file": str(transport / "host.crt"),
+        "key_file": str(transport / "host.key"),
     }
-    content = "".join(f"{key} = {json.dumps(value)}\n" for key, value in values.items())
-    content += (
-        f'\n[[proxies]]\nname = "{proxy}"\ntype = "tcp"\n'
-        f'localIP = "127.0.0.1"\nlocalPort = {config.port}\nremotePort = {config.port}\n'
-    )
-    candidate = directory / "frpc.pending.toml"
-    _write_file(candidate, content.encode())
-    _run([str(binary), "verify", "-c", str(candidate)])
+    content = json.dumps(values, indent=2).encode()
     pairing._authority()
     config.create_tls_context()
     config.save(home / "bridge")
@@ -445,13 +348,16 @@ def setup_connector(home, origin=None, ca_path=None, cert_path=None, key_path=No
         serialization.Encoding.DER
     )
     _reload_listener(home, config, expected)
-    config_path = directory / "frpc.toml"
-    _write_file(config_path, content.encode())
-    candidate.unlink()
+    config_path = directory / "connector.json"
     with bridge_lock(home):
         if not bridge_enabled(home):
             raise ValueError("Bridge access was disabled during setup; connector not started")
+        stop_connector(home)
+        for name, credential in zip(("bridge-ca.crt", "host.crt", "host.key"), credentials):
+            _write_file(transport / name, credential)
+        _write_file(config_path, content)
         _start_service(service, binary, config_path, directory)
+        remove_legacy_connector(home, definitions)
     route = SimpleNamespace(origin=config.origin, tls_certificate=leaf)
     deadline = time.monotonic() + 20
     while True:
@@ -461,6 +367,6 @@ def setup_connector(home, origin=None, ca_path=None, cert_path=None, key_path=No
         if time.monotonic() >= deadline:
             raise ValueError(
                 f"Connector service installed, but the public bridge route is {state}. "
-                "Check relay TCP 7000, port allocation and connector logs; rerun setup."
+                "Check relay HTTPS 443, port allocation and connector logs; rerun setup."
             )
         time.sleep(1)

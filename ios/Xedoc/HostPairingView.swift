@@ -33,7 +33,7 @@ struct HostPairingView: View {
                         Text("xedoc-remote-agentd device-pairing invite")
                             .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
                         Text("For a direct local-network host, use host-gui pair-device instead of device-pairing invite.")
-                        Text("For first-time setup, use Pair Device on a trusted Mac to check for an unused sendnix bridge port, then run device-pairing setup on the host to install and start its connector. Each public port serves one host; all devices pairing with that host share it.")
+                        Text("For first-time setup, use Pair Device on a trusted Mac to check for an unused sendnix bridge port, then run device-pairing setup on the host to start its built-in app-server connector over HTTPS. Each public port serves one host; all devices pairing with that host share it.")
                         Label("Then return to this device", systemImage: "iphone.and.arrow.forward")
                             .font(.headline)
                         Text("Transfer the invitation directly using AirDrop or another trusted channel. Never get it from sendnix or the bridge.")

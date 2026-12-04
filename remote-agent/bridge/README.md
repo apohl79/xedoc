@@ -3,7 +3,8 @@
 ```text
 native app -- pinned host TLS + device certificate --> sendnix:50001
                                                        |
-host:127.0.0.1:50001 <-- raw TCP <-- outbound frpc/mTLS --+
+host:127.0.0.1:50001 <-- raw TCP <-- outbound WSS/mTLS :443 --+
+                                              nginx -- private Unix socket -- relay
 ```
 
 The relay forwards bytes; it never terminates the app's TLS. Pair the app
@@ -13,15 +14,19 @@ needed. Pairing must bind the host certificate pin, bridge URL and device
 enrollment permission. Ordinary browsers are not supported by this pairing flow.
 
 There are two independent identities: the connector's transport certificate
-admits a host to frps; the app's paired device certificate authorizes access at
+admits a host to the relay; the app's paired device certificate authorizes access at
 the real Host GUI. Outer mTLS alone does **not** protect content from sendnix.
 Only pinned, end-to-end host TLS and host-side device authorization do.
-Do not configure an HTTP proxy, TLS-terminating plugin or proxy-protocol header.
+Never terminate the native app's host TLS or add proxy-protocol headers.
+The outer connector mTLS may terminate at the restricted nginx route below;
+the native app's inner TLS remains opaque.
 
 ## Transport certificates (trusted offline machine)
 
 Use OpenSSL 3. Keep the signing key off sendnix. These certificates are only
-for frp transport, not Host GUI TLS or device enrollment.
+for bridge transport, not Host GUI TLS or device enrollment.
+The `server.crt`/`server.key` steps are needed only for direct relay mTLS;
+nginx uses its existing public HTTPS certificate.
 
 ```sh
 umask 077
@@ -52,23 +57,61 @@ prevents a substituted host from impersonating the paired host.
 
 ## Relay deployment
 
-Copy `compose.yaml` and `frps.toml` to the deployment directory. Put **only**
-`server.crt`, `server.key` and public `bridge-ca.crt` in its `relay/` subdirectory.
-Never copy `bridge-ca.key`,
-`host.key`, Host GUI TLS keys, app identity keys or pairing invites to sendnix.
-Make config/certificates readable by container UID 65532; keep its key private:
+The production compose configuration shares the existing nginx listener on
+443; it does not bind or replace that listener or other websites. Copy
+`compose.yaml`, `Dockerfile`, and `relay.py` to the relay deployment directory.
+Copy only the public transport CA to
+`/etc/nginx/certs/xedoc-bridge-ca.crt`. Never copy `bridge-ca.key`, `host.key`,
+Host GUI TLS keys, app identity keys or pairing invites to sendnix.
+The relay container needs no certificates or private keys in this mode.
+
+The existing nginx container must have its host paths `/etc/nginx/vhost.d`
+and `/etc/nginx/certs` mounted at the same paths and run with group 101.
+Provision the shared socket directory for relay UID 65532 and nginx GID 101:
 
 ```sh
-chmod 644 frps.toml relay/server.crt relay/bridge-ca.crt
-sudo chown 65532:65532 relay/server.key
-sudo chmod 400 relay/server.key
-docker compose up -d
+sudo install -d -o 65532 -g 101 -m 750 /etc/nginx/vhost.d/xedoc-bridge-run
+sudo chmod 644 /etc/nginx/certs/xedoc-bridge-ca.crt
+docker compose up -d --build
 ```
 
-Allow incoming TCP 7000 and the allocated ports 50001–50010 in the firewall.
-There is no dashboard. The official image is pinned to its multi-platform
-[upstream release image](https://github.com/fatedier/frp/blob/v0.72.0/.github/workflows/build-and-push-image.yml)
-digest. Review/pin upgrades explicitly.
+Inspect and back up the existing `/etc/nginx/vhost.d/sendnix.de` include
+before appending `nginx.conf` in its HTTPS server context. Preserve existing
+locations. Check nginx configuration before reloading it. `ssl_verify_client
+optional` leaves ordinary clients without certificates able to use existing
+websites; `/v1/bridge/` alone requires successful certificate verification.
+nginx overwrites the forwarded certificate header with its verified TLS peer
+certificate. The relay trusts that header **only over Unix sockets**, never
+TCP. The socket is created mode 660 (umask 117) under the private directory;
+only the relay and nginx identities may access it. Do not mount that directory
+into unrelated containers or expose its socket via another proxy.
+
+Allow incoming TCP 443 and the allocated ports 50001–50010 in the firewall.
+There is no dashboard. The Python relay pins `aiohttp` to 3.14.5. Review
+dependency and base-image upgrades explicitly.
+
+This deployment replaces the old frps service; an unchanged frps relay cannot
+accept this protocol. Deployment is a separate administrator action, not an
+automatic host upgrade. Retain the existing transport CA and host credentials.
+Close the obsolete inbound port 7000 after migration.
+
+For a standalone relay without nginx, run `python -B relay.py` with
+`server.crt`, `server.key`, and `bridge-ca.crt` readable under
+`/etc/xedoc-bridge/`. It requires direct mTLS on 8443 (map public 443 to it).
+Do not pass `--unix-socket` or publish an unencrypted TCP HTTP listener.
+
+The host opens `wss://sendnix.de/v1/bridge/{port}/control` using its
+transport certificate. After binding the public TCP port, the relay sends
+`ready`. Each accepted TCP connection produces a single-use random nonce;
+the host attaches at `/v1/bridge/{port}/data/{nonce}` using the same certificate.
+Binary WebSocket frames carry only opaque TCP bytes. Identity comes from the
+verified TLS peer certificate, either directly or asserted by the authorized
+nginx process over its private socket. Only one public port may
+be registered per certificate, and only one control connection per port.
+The relay caps each port at 48 pending/active connections, expires unattached
+connections after 15 seconds, and closes all streams when control disconnects.
+Messages are capped at 64 KiB, TCP reads at 16 KiB, writes at 15 seconds,
+and WebSocket heartbeats run every 20 seconds. Compression is disabled.
 
 ## NAT host
 
@@ -87,24 +130,27 @@ xedoc-remote-agentd device-pairing setup --bridge-origin https://sendnix.de:5000
 Use `--transport-ca`, `--transport-cert`, and `--transport-key` for other
 credential paths. Without `--bridge-origin`, setup keeps the host's configured
 origin, or selects an apparently unused port for first-time setup.
-An already-working route retains its existing connector instead of starting a
-second one.
+Setup replaces legacy connector configuration with the built-in connector.
 
-Setup installs upstream `frpc` v0.72.0 with pinned archive checksums, writes
-the matching proxy configuration, activates the loopback-only Host GUI bridge,
-and starts a persistent user connector (LaunchAgent on macOS, systemd user
-service on Linux). It checks the public host certificate before reporting
+Setup activates the loopback-only Host GUI bridge and configures the app-server's
+built-in HTTPS WebSocket connector. No separate `frpc` installation or service
+is needed. It checks the public host certificate before reporting
 ready. Missing credentials or a failed tunnel are an incomplete setup, not a
-successful invitation. User services start at login; boot without login needs
-separate administrator-managed daemon or systemd linger configuration.
+successful invitation. A persistent user service runs the app-server in
+connector-only mode (LaunchAgent on macOS, systemd user service on Linux).
+User services start at login; boot without login needs separate
+administrator-managed daemon or systemd linger configuration.
 The installer runs this setup for configured bridges and offers it as an
 opt-in for first-time NAT access. Directly reachable hosts do not need it.
-No inbound NAT port is required; the connector opens outbound TCP 7000.
+No inbound NAT port is required; the connector opens outbound HTTPS WebSockets
+on TCP 443. This is still a reverse tunnel and requires IT approval; HTTPS
+transport does not exempt it from network policy. Native apps continue to use
+the existing public 50001–50010 ports.
 
 Each public port is for one host, not shared by every host. In **File → Pair
 Device…**, Xedoc checks `50001–50010` and suggests the first port that appears
-unused. Use that port in the setup command; setup generates a unique proxy
-name and matching local/remote ports. The check does not reserve a port: an
+unused. Use that port in the setup command; setup configures matching
+local/remote ports. The check does not reserve a port: an
 offline connector can look unused. If a configured route is unreachable,
 rerun setup without changing its port first. Choose **Check again** after
 setup reports ready, then create an invitation. The wizard verifies the

@@ -1,6 +1,8 @@
+mod bridge_connector;
 mod outgoing_message;
 mod transport;
 
+pub use bridge_connector::run_bridge_connector;
 pub use outgoing_message::ConnectionId;
 pub use outgoing_message::OutgoingError;
 pub use outgoing_message::OutgoingMessage;

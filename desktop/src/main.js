@@ -253,6 +253,14 @@ app.on("login", (event, _contents, _details, authInfo, callback) => {
   if (pairing.answerProxyLogin(authInfo, callback)) event.preventDefault();
 });
 
+app.on("select-client-certificate", (event, contents, hostAndPort, _certificates, callback) => {
+  const connection = connectionFor(contents);
+  if (!connection || !sameOrigin(`https://${hostAndPort}`, connection.url)) return;
+  // Paired hosts use their saved device identity through BridgeProxy, not an OS identity.
+  event.preventDefault();
+  callback();
+});
+
 app.on("second-instance", () => showHosts());
 app.on("activate", () => {
   if (!BrowserWindow.getAllWindows().some((window) => window.isVisible())) showHosts();

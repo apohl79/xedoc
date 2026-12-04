@@ -83,7 +83,7 @@
         <h2 id="suggested-port"></h2>
         <p id="suggested-intro"></p>
         <p id="suggested-command" class="mono selectable"></p>
-        <p>Setup installs frpc, configures this host’s proxy and automatic startup, and verifies the public route. It requires this host’s transport certificate, private key, and the public bridge CA in ~/.xedoc/bridge/transport; use --transport-ca, --transport-cert, and --transport-key for other paths. Obtain them through a trusted channel, never from the bridge. Keep the transport CA’s private key off the host.</p>
+        <p>Setup configures the app-server’s built-in HTTPS WebSocket connector and automatic startup, and verifies the public route. It requires this host’s transport certificate, private key, and the public bridge CA in ~/.xedoc/bridge/transport; use --transport-ca, --transport-cert, and --transport-key for other paths. Obtain them through a trusted channel, never from the bridge. Keep the transport CA’s private key off the host.</p>
         <p>Once setup reports the bridge is ready, choose Check again here and create a new invitation.</p>
         <p class="secondary">This check does not reserve the port. An offline connector can look unused; if the name or port is already claimed, check again. Changing a host’s port requires its devices to pair again. Direct host pairing stays unchanged.</p>
       </div>

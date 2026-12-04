@@ -30,25 +30,38 @@ def _run(arguments, *, absent=()):
 
 
 def _definitions(home):
-    from .host_bridge_connector import _VERSION
+    from .host_bridge_connector import _xedoc_binary
 
     system = platform.system()
     suffix = hashlib.sha256(os.fsencode(home)).hexdigest()[:12]
     label = f"com.xedoc.bridge-connector-{suffix}"
     directory = home / "bridge" / "connector"
-    candidates = [(label, directory / f"frpc-{_VERSION}", directory / "frpc.toml")]
+    candidates = {
+        label: [
+            [str(directory / "frpc-0.72.0"), "-c", str(directory / "frpc.toml")]
+        ]
+    }
+    try:
+        binary = _xedoc_binary(home)
+    except ValueError:
+        pass
+    else:
+        candidates[label].insert(0, [
+            str(binary), "app-server", "--bridge-connector",
+            str(directory / "connector.json"),
+        ])
     if system == "Darwin":
-        candidates.append((
-            "org.e47.xedoc.bridge", home / "bridge" / "bin" / "frpc",
-            home / "bridge" / "frpc.toml",
-        ))
+        candidates["org.e47.xedoc.bridge"] = [[
+            str(home / "bridge" / "bin" / "frpc"), "-c",
+            str(home / "bridge" / "frpc.toml"),
+        ]]
         base = Path.home() / "Library" / "LaunchAgents"
     elif system == "Linux":
         base = Path.home() / ".config" / "systemd" / "user"
     else:
         return []
     definitions = []
-    for label, binary, config in candidates:
+    for label, commands in candidates.items():
         path = base / f"{label}{'.plist' if system == 'Darwin' else '.service'}"
         try:
             info = path.lstat()
@@ -79,28 +92,68 @@ def _definitions(home):
                         ]
                     ):
                         continue
+                command = next((item for item in commands if arguments == item), None)
                 matches = (
-                    isinstance(value, dict) and value.get("Label") == label
-                    and value.get("Program", str(binary)) == str(binary)
-                    and arguments == [str(binary), "-c", str(config)]
+                    command is not None
+                    and value.get("Label") == label
+                    and value.get("Program", command[0]) == command[0]
                 )
             else:
-                command = " ".join(
-                    json.dumps(str(item), ensure_ascii=False)
-                    .replace("%", "%%").replace("$", "$$")
-                    for item in (binary, "-c", config)
-                )
-                matches = path.read_text() == (
-                    "[Unit]\nDescription=Xedoc bridge connector\n"
-                    f"[Service]\nExecStart={command}\nRestart=always\nRestartSec=5\n"
-                    "[Install]\nWantedBy=default.target\n"
-                )
+                content = path.read_text()
+                command = None
+                for arguments in commands:
+                    encoded = " ".join(
+                        json.dumps(item, ensure_ascii=False)
+                        .replace("%", "%%").replace("$", "$$")
+                        for item in arguments
+                    )
+                    if content == (
+                        "[Unit]\nDescription=Xedoc bridge connector\n"
+                        f"[Service]\nExecStart={encoded}\nRestart=always\nRestartSec=5\n"
+                        "[Install]\nWantedBy=default.target\n"
+                    ):
+                        command = arguments
+                        break
+                matches = command is not None
         except (OSError, ValueError, plistlib.InvalidFileException, ExpatError) as error:
             raise ValueError(f"Could not validate bridge service definition: {path}") from error
         if not matches:
             raise ValueError(f"Refusing to control a different bridge service: {path}")
-        definitions.append((label, binary, config, path))
+        definitions.append((label, Path(command[0]), Path(command[-1]), path))
     return definitions
+
+
+def remove_legacy_connector(home, stopped_definitions):
+    """Remove only known frpc artifacts after their validated services were stopped."""
+    directory = home / "bridge" / "connector"
+    legacy_definitions = {
+        definition for _, _, config, definition in _definitions(home)
+        if config.name == "frpc.toml"
+    }
+    artifacts = []
+    for label, binary, config, definition in stopped_definitions:
+        if config.name != "frpc.toml":
+            continue
+        artifacts.extend((binary, config))
+        if definition in legacy_definitions:
+            artifacts.append(definition)
+        if label != "org.e47.xedoc.bridge":
+            artifacts.extend(directory / name for name in (
+                "frpc.pending.toml",
+                "frp_0.72.0_darwin_amd64.tar.gz",
+                "frp_0.72.0_darwin_arm64.tar.gz",
+                "frp_0.72.0_linux_amd64.tar.gz",
+                "frp_0.72.0_linux_arm64.tar.gz",
+            ))
+    for path in artifacts:
+        if path.parent.resolve() != path.parent.absolute():
+            continue
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid():
+            path.unlink()
 
 
 def _launchd_domains():
@@ -142,7 +195,7 @@ def connector_installed(home: Path) -> bool:
         definitions = _definitions(home.expanduser().resolve())
     except (OSError, ValueError):
         return False
-    return bool(definitions) and all((
+    return bool(definitions) and definitions[0][2].name == "connector.json" and all((
         definitions[0][1].is_file(),
         os.access(definitions[0][1], os.X_OK),
         definitions[0][2].is_file(),
@@ -152,7 +205,20 @@ def connector_installed(home: Path) -> bool:
 def stop_connector(home: Path) -> None:
     """Persistently stop this home's installed connector without removing its setup."""
     home = home.expanduser().resolve()
-    definitions = _definitions(home)
+    _stop_definitions(_definitions(home))
+
+
+def stop_legacy_connector(home: Path) -> None:
+    """Remove owned frpc services without enabling a disabled bridge."""
+    definitions = [
+        definition for definition in _definitions(home)
+        if definition[2].name == "frpc.toml"
+    ]
+    _stop_definitions(definitions)
+    remove_legacy_connector(home, definitions)
+
+
+def _stop_definitions(definitions):
     if not definitions:
         return
     if platform.system() == "Darwin":
@@ -172,6 +238,8 @@ def start_existing_connector(home: Path) -> None:
             "No owned bridge connector is installed. Run device-pairing setup locally first."
         )
     label, binary, config, path = definitions[0]
+    if config.name != "connector.json":
+        raise ValueError("The legacy bridge connector must be migrated; rerun setup locally")
     if not binary.is_file() or not os.access(binary, os.X_OK) or not config.is_file():
         raise ValueError("The installed bridge connector is incomplete; rerun setup locally")
     if platform.system() == "Darwin":

@@ -27,6 +27,15 @@ Supported transports:
 - unix socket (`--listen unix://` or `--listen unix://PATH`): websocket connections over `$XEDOC_HOME/app-server-control/app-server-control.sock` or a custom socket path, using the standard HTTP Upgrade handshake
 - off (`--listen off`): do not expose a local transport
 
+`xedoc app-server --bridge-connector PATH` runs only the outbound HTTPS
+WebSocket connector, without starting an RPC listener or model session.
+`PATH` is the owner-private JSON file written by remote-agent device-pairing
+setup, containing `relay_host`, `remote_port`, `local_port`, `ca_file`,
+`cert_file`, and `key_file`. The relay connection uses mTLS on port 443;
+data connections forward opaque host TLS to the configured IPv4 loopback port.
+Both ports must be in `50001–50010`, and credential paths must be absolute.
+See [bridge setup and relay deployment](../../remote-agent/bridge/README.md).
+
 When running with `--listen ws://IP:PORT`, the same listener also serves basic HTTP health probes:
 
 - `GET /readyz` returns `200 OK` once the listener is accepting new connections.
