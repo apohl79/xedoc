@@ -169,7 +169,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "1.122.0"
+version = "1.122.1"
 # Track the edition for all workspace crates in one place. Individual
 # crates can still override this value, but keeping it here means new
 # crates created with `cargo new -w ...` automatically inherit the 2024
@@ -458,6 +458,11 @@ regex-lite = "0.1.8"
 reqwest = { version = "0.12", features = ["cookies"] }
 rmcp = { version = "1.8.0", default-features = false }
 runfiles = { git = "https://github.com/dzbarsky/rules_rust", rev = "b56cbaa8465e74127f1ea216f813cd377295ad81" }
+russh = { version = "0.66.0", default-features = false, features = [
+    "aws-lc-rs",
+    "hash-sha1",
+    "key-rsa",
+] }
 rustls = { version = "0.23", default-features = false, features = [
     "aws_lc_rs",
     "std",

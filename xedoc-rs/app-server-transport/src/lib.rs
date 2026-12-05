@@ -1,4 +1,5 @@
 mod bridge_connector;
+mod bridge_ssh;
 mod outgoing_message;
 mod transport;
 

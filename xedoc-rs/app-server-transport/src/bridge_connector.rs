@@ -26,6 +26,7 @@ use tokio::time::timeout;
 use tokio_tungstenite::Connector;
 use tokio_tungstenite::MaybeTlsStream;
 use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::client_async_tls_with_config;
 use tokio_tungstenite::connect_async_tls_with_config;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -42,6 +43,7 @@ struct BridgeConfig {
     ca_file: PathBuf,
     cert_file: PathBuf,
     key_file: PathBuf,
+    ssh: Option<crate::bridge_ssh::SshConfig>,
 }
 
 fn read_bounded(path: &Path) -> anyhow::Result<Vec<u8>> {
@@ -61,6 +63,9 @@ fn read_bounded(path: &Path) -> anyhow::Result<Vec<u8>> {
 pub async fn run_bridge_connector(path: &Path) -> anyhow::Result<()> {
     let config: BridgeConfig =
         serde_json::from_slice(&read_bounded(path)?).context("invalid bridge configuration")?;
+    if let Some(ssh) = &config.ssh {
+        ssh.validate()?;
+    }
     if !(50001..=50010).contains(&config.remote_port)
         || !(50001..=50010).contains(&config.local_port)
         || config.relay_host.contains(['/', ':', '@', '?', '#'])
@@ -89,15 +94,24 @@ pub async fn run_bridge_connector(path: &Path) -> anyhow::Result<()> {
     )?;
     let tls = Arc::new(tls);
     let config = Arc::new(config);
-    loop {
-        if let Err(error) = serve_control(Arc::clone(&config), Arc::clone(&tls)).await {
-            // Do not log request URLs: data URLs contain single-use attachment capabilities.
-            eprintln!(
-                "Bridge disconnected ({}); retrying in 5s",
-                error.root_cause()
-            );
+    let control = async {
+        loop {
+            if let Err(error) = serve_control(Arc::clone(&config), Arc::clone(&tls)).await {
+                // Do not log request URLs: data URLs contain single-use attachment capabilities.
+                eprintln!(
+                    "Bridge disconnected ({}); retrying in 5s",
+                    error.root_cause()
+                );
+            }
+            sleep(Duration::from_secs(/*secs*/ 5)).await;
         }
-        sleep(Duration::from_secs(/*secs*/ 5)).await;
+    };
+    match &config.ssh {
+        Some(ssh) => tokio::select! {
+            result = crate::bridge_ssh::run(ssh, &config.relay_host) => result,
+            result = control => result,
+        },
+        None => control.await,
     }
 }
 
@@ -113,15 +127,24 @@ async fn connect(
     let mut limits = WebSocketConfig::default();
     limits.max_message_size = Some(64 * 1024);
     limits.max_frame_size = Some(64 * 1024);
-    let (socket, _) = timeout(
-        IO_TIMEOUT,
-        connect_async_tls_with_config(
-            url,
-            Some(limits),
-            /*disable_nagle*/ false,
-            Some(Connector::Rustls(tls)),
-        ),
-    )
+    let (socket, _) = timeout(IO_TIMEOUT, async {
+        let connector = Some(Connector::Rustls(tls));
+        Ok::<_, anyhow::Error>(match &config.ssh {
+            Some(ssh) => {
+                let stream = crate::bridge_ssh::connect(ssh, &config.relay_host).await?;
+                client_async_tls_with_config(url, stream, Some(limits), connector).await?
+            }
+            None => {
+                connect_async_tls_with_config(
+                    url,
+                    Some(limits),
+                    /*disable_nagle*/ false,
+                    connector,
+                )
+                .await?
+            }
+        })
+    })
     .await??;
     Ok(socket)
 }
