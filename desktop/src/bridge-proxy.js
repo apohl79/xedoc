@@ -8,6 +8,7 @@ const http = require("node:http");
 const net = require("node:net");
 const tls = require("node:tls");
 const { selfSignedCertificate } = require("./der");
+const { bridgeSocket } = require("./bridge-ssh");
 
 const IDENTITY_FAILURE =
   "Host identity verification failed. Obtain a new pairing invitation directly from your trusted host.";
@@ -27,13 +28,16 @@ function bareHostname(hostname) {
 }
 
 // The pinned CA is the only trust anchor, the hostname must match, and the leaf must equal the pin.
-function connectPinned(trust, timeout) {
+async function connectPinned(trust, timeout) {
   const url = new URL(trust.origin);
   const host = bareHostname(url.hostname);
+  const deadline = Date.now() + timeout;
+  const upstream = await bridgeSocket(host, Number(url.port || 443), timeout);
   return new Promise((resolve, reject) => {
     let socket;
     try {
       socket = tls.connect({
+        socket: upstream,
         host,
         port: Number(url.port || 443),
         servername: net.isIP(host) ? undefined : host,
@@ -44,10 +48,11 @@ function connectPinned(trust, timeout) {
         rejectUnauthorized: false,
       });
     } catch (error) {
+      upstream?.destroy();
       reject(identityFailure(error));
       return;
     }
-    const timer = setTimeout(() => socket.destroy(timeoutError()), timeout);
+    const timer = setTimeout(() => socket.destroy(timeoutError()), Math.max(0, deadline - Date.now()));
     socket.on("error", (error) => {
       clearTimeout(timer);
       reject(error);

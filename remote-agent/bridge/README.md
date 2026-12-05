@@ -147,6 +147,58 @@ on TCP 443. This is still a reverse tunnel and requires IT approval; HTTPS
 transport does not exempt it from network policy. Native apps continue to use
 the existing public 50001–50010 ports.
 
+### Optional SSH workaround for TLS inspection
+
+TLS inspection breaks the connector's mTLS authentication and the paired
+clients' certificate pins. Prefer an IT-managed **Do Not Inspect** exception for
+the relay on TCP 443 and 50001–50010. Importing an inspection CA cannot repair
+either authentication mechanism.
+
+If company policy permits SSH forwarding, an explicitly enabled workaround
+carries the existing TLS connections through SSH instead. It is **off by
+default** and never activates automatically after a TLS failure:
+
+```sh
+xedoc-remote-agentd device-pairing setup \
+  --bridge-origin https://sendnix.de:50001 \
+  --ssh-destination root@sendnix.de \
+  --ssh-agent-socket "$SSH_AUTH_SOCK"
+```
+
+Use this host's existing bridge origin, not another host's port. The connector
+owns a loopback-only SOCKS5 listener on `127.0.0.1:17443`; use
+`--ssh-proxy-port` with `--ssh-destination` if that port is occupied.
+SSH runs inside the connector, not through an OS SSH subprocess. Specify a
+resolved `user@hostname`; OpenSSH aliases, config files, and proxy commands are
+not evaluated. The account must allow TCP forwarding. Authentication uses the
+existing SSH agent, which may require its normal approval; private keys are
+not copied. The socket defaults to `SSH_AUTH_SOCK` at setup time. For 1Password,
+pass its agent socket path explicitly if that variable points elsewhere.
+Use `--ssh-port` for a nonstandard SSH port and `--ssh-known-hosts` for a
+nonstandard known-hosts file (default `~/.ssh/known_hosts`). The host key must
+already be trusted in that file; unknown or changed keys fail closed.
+Passwords, accepting new host keys, and executing remote shell commands are
+not supported. The connector logs the SSH destination and proxy activation.
+This is an auditable tunnel, not a way to hide traffic from endpoint controls.
+
+The connector, desktop app, agent broker, and bridge readiness checks sharing
+this `XEDOC_HOME` use the tunnel only for the configured relay's TCP 443 and
+50001–50010. The public origins, TLS names, paired pins, device certificates,
+and relay mTLS remain unchanged. Other destinations and direct LAN connections
+are unaffected. The iOS app does not use this desktop-local SSH workaround.
+An unavailable SSH tunnel fails closed; clients do not retry the intercepted
+route. The SSH session ends when its owning connector stops.
+
+Rerunning setup without SSH flags preserves the selected mode. To turn it off:
+
+```sh
+xedoc-remote-agentd device-pairing setup --disable-ssh-workaround
+```
+
+This restores the original transport; it will remain unavailable while TLS
+inspection is incompatible. The workaround does not promise post-quantum
+encryption: that depends on the negotiated algorithms.
+
 Each public port is for one host, not shared by every host. In **File → Pair
 Device…**, Xedoc checks `50001–50010` and suggests the first port that appears
 unused. Use that port in the setup command; setup configures matching

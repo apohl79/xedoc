@@ -33,7 +33,9 @@ def invite_device(server, route: str | None = None, *, scope=None) -> dict:
         target = pairing_target(server, route)
         if target is None:
             raise ValueError("Configure LAN HTTPS or a sendnix bridge before inviting a device")
-        if getattr(target, "bridge_only", False) and check_bridge_route(target) != "ready":
+        if getattr(target, "bridge_only", False) and check_bridge_route(
+            target, home=server.workspaces.home
+        ) != "ready":
             raise ValueError(
                 "The public bridge does not present this host's certificate. "
                 "Choose Check again in Pair Device to check the route and find an unused port."

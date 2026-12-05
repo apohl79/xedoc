@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
 from .bridge_settings import bridge_enabled, bridge_lock
+from .bridge_ssh import load_connector, validate_ssh
 from .host_bridge_setup import _addresses, _port_state, bridge_setup, check_bridge_route
 from .host_gui_config import _write_file
 
@@ -285,7 +286,11 @@ def _owns_service(home, service):
     return False
 
 
-def setup_connector(home, origin=None, ca_path=None, cert_path=None, key_path=None):
+def setup_connector(
+    home, origin=None, ca_path=None, cert_path=None, key_path=None, *,
+    ssh_destination=None, ssh_proxy_port=None, disable_ssh_workaround=False,
+    ssh_agent_socket=None, ssh_known_hosts=None, ssh_port=None,
+):
     from .host_bridge_service import (
         _definitions, remove_legacy_connector, stop_connector, stop_legacy_connector,
     )
@@ -293,6 +298,32 @@ def setup_connector(home, origin=None, ca_path=None, cert_path=None, key_path=No
     from .host_gui_bridge import load_bridge_config
 
     home = home.expanduser().resolve()
+    ssh_options = (ssh_proxy_port, ssh_agent_socket, ssh_known_hosts, ssh_port)
+    if disable_ssh_workaround and (
+        ssh_destination is not None or any(option is not None for option in ssh_options)
+    ):
+        raise ValueError("--disable-ssh-workaround cannot be combined with SSH options")
+    if ssh_destination is None and any(option is not None for option in ssh_options):
+        raise ValueError("SSH options require --ssh-destination")
+    installed_ssh = load_connector(home).get("ssh")
+    ssh = None if disable_ssh_workaround else installed_ssh
+    if ssh_destination is not None:
+        agent = ssh_agent_socket if ssh_agent_socket is not None else os.environ.get("SSH_AUTH_SOCK")
+        if not agent:
+            raise ValueError(
+                "Set --ssh-agent-socket or SSH_AUTH_SOCK for agent-only SSH authentication; "
+                "no private key is copied and OpenSSH configuration is not read"
+            )
+        ssh = validate_ssh({
+            "destination": ssh_destination,
+            "proxy_port": ssh_proxy_port if ssh_proxy_port is not None else 17443,
+            "agent_socket": str(Path(agent).expanduser().resolve()),
+            "known_hosts": str(
+                Path(ssh_known_hosts if ssh_known_hosts is not None else Path.home() / ".ssh" / "known_hosts")
+                .expanduser().resolve()
+            ),
+            "port": ssh_port if ssh_port is not None else 22,
+        })
     if not bridge_enabled(home):
         stop_legacy_connector(home)
         return {"status": "disabled", "origin": None, "service": None}
@@ -305,7 +336,7 @@ def setup_connector(home, origin=None, ca_path=None, cert_path=None, key_path=No
         route = SimpleNamespace(
             origin=existing.origin, tls_certificate=existing.tls_cert.read_bytes()
         )
-        if check_bridge_route(route) == "ready":
+        if check_bridge_route(route, home=home) == "ready":
             installed = tuple(
                 (transport / name).read_bytes()
                 if (transport / name).is_file()
@@ -319,7 +350,7 @@ def setup_connector(home, origin=None, ca_path=None, cert_path=None, key_path=No
                     "using its owner-managed setup."
                 )
     if origin is None and existing is None:
-        origin = bridge_setup(None)["suggestedOrigin"]
+        origin = bridge_setup(None, home=home)["suggestedOrigin"]
         if origin is None:
             raise ValueError(
                 "No unused sendnix bridge port found; configure --bridge-origin explicitly"
@@ -339,6 +370,8 @@ def setup_connector(home, origin=None, ca_path=None, cert_path=None, key_path=No
         "cert_file": str(transport / "host.crt"),
         "key_file": str(transport / "host.key"),
     }
+    if ssh is not None:
+        values["ssh"] = ssh
     content = json.dumps(values, indent=2).encode()
     pairing._authority()
     config.create_tls_context()
@@ -361,7 +394,7 @@ def setup_connector(home, origin=None, ca_path=None, cert_path=None, key_path=No
     route = SimpleNamespace(origin=config.origin, tls_certificate=leaf)
     deadline = time.monotonic() + 20
     while True:
-        state = check_bridge_route(route)
+        state = check_bridge_route(route, home=home)
         if state == "ready":
             return {"status": "ready", "origin": config.origin, "service": service[0]}
         if time.monotonic() >= deadline:

@@ -335,19 +335,35 @@ def main(argv=None) -> int:
     parser.add_argument("--transport-ca", type=Path, help="Public bridge transport CA PEM")
     parser.add_argument("--transport-cert", type=Path, help="Bridge transport client certificate PEM")
     parser.add_argument("--transport-key", type=Path, help="Bridge transport client private key PEM")
+    ssh_options = parser.add_mutually_exclusive_group()
+    ssh_options.add_argument("--ssh-destination", help="Explicit user@hostname for embedded SSH (no OpenSSH aliases)")
+    ssh_options.add_argument("--disable-ssh-workaround", action="store_true")
+    parser.add_argument("--ssh-proxy-port", type=int, help="Loopback SOCKS port (default: 17443)")
+    parser.add_argument("--ssh-agent-socket", type=Path, help="Agent socket (default: SSH_AUTH_SOCK)")
+    parser.add_argument("--ssh-known-hosts", type=Path, help="Strict known-hosts file (default: ~/.ssh/known_hosts)")
+    parser.add_argument("--ssh-port", type=int, help="SSH server port (default: 22)")
     args = parser.parse_args(argv)
     try:
+        ssh_options = (args.ssh_proxy_port, args.ssh_agent_socket, args.ssh_known_hosts, args.ssh_port)
+        if args.ssh_destination is None and any(option is not None for option in ssh_options):
+            raise ValueError("SSH options require --ssh-destination")
         if args.action == "setup":
             from .host_bridge_connector import setup_connector
 
             result = setup_connector(
                 args.xedoc_home, args.bridge_origin,
                 args.transport_ca, args.transport_cert, args.transport_key,
+                ssh_destination=args.ssh_destination, ssh_proxy_port=args.ssh_proxy_port,
+                disable_ssh_workaround=args.disable_ssh_workaround,
+                ssh_agent_socket=args.ssh_agent_socket, ssh_known_hosts=args.ssh_known_hosts,
+                ssh_port=args.ssh_port,
             )
             print(json.dumps(result))
             return 0
         if any((args.transport_ca, args.transport_cert, args.transport_key)):
             raise ValueError("Transport credential options require device-pairing setup")
+        if args.ssh_destination is not None or args.disable_ssh_workaround:
+            raise ValueError("SSH options require device-pairing setup")
         pairing = HostDevicePairing(args.xedoc_home)
         if args.action == "invite":
             bridge_home = args.xedoc_home / "bridge"

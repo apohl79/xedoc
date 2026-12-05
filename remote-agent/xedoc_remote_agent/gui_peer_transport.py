@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
+from . import bridge_ssh
 from .errors import BrokerError
 from .host_device_pairing import HostDevicePairing
 from .host_gui_bridge import load_bridge_config
@@ -351,7 +352,14 @@ class GuiPeerTransport:
                 origin.hostname, origin.port or 443, context=context, timeout=timeout
             )
             try:
-                connection.connect()
+                proxy = bridge_ssh.proxy_port(self.home, origin.hostname, origin.port or 443)
+                if proxy is None:
+                    connection.connect()
+                else:
+                    with bridge_ssh.create_connection(
+                        origin.hostname, origin.port or 443, timeout, proxy_port=proxy
+                    ) as transport:
+                        connection.sock = context.wrap_socket(transport, server_hostname=origin.hostname)
                 if not secrets.compare_digest(
                     connection.sock.getpeercert(binary_form=True),
                     _der(trust["serverCertificate"]),

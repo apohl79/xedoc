@@ -1288,7 +1288,7 @@ class HostHandler(BaseHTTPRequestHandler):
                         "status": "disabled", "origin": None, "suggestedOrigin": None,
                     })
                 else:
-                    self.reply(200, bridge_setup(bridge))
+                    self.reply(200, bridge_setup(bridge, home=service.home))
                 return
             if self.command == "GET" and path == "/api/device/pairing":
                 self.reply(200, {
